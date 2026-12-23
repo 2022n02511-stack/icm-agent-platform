@@ -68,7 +68,7 @@ Platform Application Layer
        |                                  |
        |  SQLite / PostgreSQL             |
        |  Workspace and Artifact Storage  |
-       |  Runtime-owned Checkpoint Storage      |
+       |  Runtime-owned Checkpoint Storage|
        |  Logging and Telemetry           |
        +----------------------------------+
 ```
@@ -316,3 +316,110 @@ The first release does not require:
 - Full A2A support.
 
 These capabilities can be introduced when the core platform contracts are stable.
+## 14. Python Package Structure
+
+The platform will use a modular Python package organized around domain,
+application, integration, and infrastructure boundaries.
+
+Initial proposed structure:
+
+    src/icm_platform/
+    ├── __init__.py
+    ├── domain/
+    │   ├── agents/
+    │   ├── tasks/
+    │   ├── workspaces/
+    │   ├── executions/
+    │   ├── events/
+    │   ├── artifacts/
+    │   └── runtimes/
+    │
+    ├── application/
+    │   ├── ports/
+    │   │   └── runtime.py
+    │   ├── execution_manager.py
+    │   ├── runtime_registry.py
+    │   ├── workspace_resolver.py
+    │   └── recovery_manager.py
+    │
+    ├── integrations/
+    │   └── runtimes/
+    │       ├── langgraph/
+    │       ├── google_adk/
+    │       ├── openai_agents/
+    │       └── claude_agent/
+    │
+    ├── infrastructure/
+    │   ├── persistence/
+    │   ├── storage/
+    │   ├── events/
+    │   └── configuration/
+    │
+    └── api/
+        └── cli/
+
+### Package responsibilities
+
+- `domain`: Platform-owned entities, value objects, invariants, and domain rules.
+- `application`: Use cases, execution coordination, runtime selection, and recovery.
+- `application/ports`: Interfaces required by application services, including
+  the runtime adapter protocol.
+- `integrations`: Implementations of external runtime and provider integrations.
+- `infrastructure`: Database repositories, storage implementations, and
+  technical services.
+- `api`: User-facing entry points such as the CLI and future HTTP API.
+
+### Dependency rules
+
+1. Domain must not depend on application, integrations, or infrastructure.
+2. Application may depend on domain and its own declared interfaces.
+3. Runtime integrations implement application interfaces.
+4. Infrastructure implements persistence and other technical interfaces.
+5. Runtime-specific SDK imports are restricted to their corresponding adapters.
+6. Public platform contracts must not expose framework-specific objects.
+
+The package structure may evolve as implementation requirements become clearer,
+but these dependency boundaries must remain intact.
+
+## 15. Dependency and Integration Strategy
+
+The core platform must remain independently installable without any agent
+framework SDK.
+
+### Core dependencies
+
+Core dependencies should be limited to capabilities needed by the platform
+itself, such as domain validation, persistence, and configuration.
+
+### Optional runtime dependencies
+
+Runtime integrations will be installable independently through optional
+package extras.
+
+Proposed installation interface:
+
+- `icm-platform[langgraph]`
+- `icm-platform[google-adk]`
+- `icm-platform[openai-agents]`
+- `icm-platform[claude-agent]`
+
+These extras install only the dependencies required by their respective
+integrations.
+
+### Dependency rules
+
+- Runtime SDKs must never become mandatory core dependencies.
+- Importing `icm_platform` must not require runtime SDKs.
+- An unavailable optional integration must not prevent other integrations
+  from working.
+- Runtime adapters must declare their compatibility requirements.
+- Runtime and model-provider dependencies must remain independently managed
+  wherever the underlying frameworks permit it.
+- Optional integrations must fail with actionable installation errors when
+  their required SDK is unavailable.
+
+### Installation philosophy
+
+Users should be able to install the platform core, select the runtimes they
+need, and add further integrations without changing the platform's domain
+or application contracts.
