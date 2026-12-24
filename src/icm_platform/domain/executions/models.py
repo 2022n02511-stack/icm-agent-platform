@@ -1,0 +1,154 @@
+"""Execution identity, request, and attempt models."""
+
+from collections.abc import Mapping
+from enum import StrEnum
+from typing import Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
+
+from icm_platform.domain.primitives import (
+    AgentRevisionId,
+    ExecutionAttemptId,
+    ExecutionId,
+    FrozenObject,
+    ModelConfigSnapshotId,
+    RuntimeId,
+    TaskRevisionId,
+    Timestamp,
+    WorkspaceSnapshotId,
+    freeze_json,
+)
+
+
+class ExecutionStatus(StrEnum):
+    """Lifecycle status of an overall execution."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+class AttemptStatus(StrEnum):
+    """Lifecycle status of an individual execution attempt."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+class WorkspaceCapture(BaseModel):
+    """Outcome of capturing the workspace state for an execution."""
+
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: WorkspaceSnapshotId | None = None
+    failure_reason: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_capture(self) -> Self:
+        """Require either a snapshot or a capture failure, but not both."""
+        if (self.snapshot_id is None) == (self.failure_reason is None):
+            raise ValueError(
+                "Exactly one of snapshot_id or failure_reason must be set."
+            )
+
+        if self.failure_reason is not None:
+            normalized = self.failure_reason.strip()
+            if not normalized:
+                raise ValueError("Failure reason must not be empty.")
+            object.__setattr__(self, "failure_reason", normalized)
+
+        return self
+
+
+def _freeze_execution_input(value: object) -> FrozenObject:
+    """Convert input into a deeply immutable JSON object."""
+    try:
+        frozen = freeze_json(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid execution input: {exc}") from exc
+
+    if not isinstance(frozen, FrozenObject):
+        raise ValueError("Execution input must be a JSON object.")
+
+    return frozen
+
+
+class ExecutionRequest(BaseModel):
+    """Immutable snapshot of the original execution request."""
+
+    model_config = ConfigDict(frozen=True)
+
+    agent_revision_id: AgentRevisionId
+    task_revision_id: TaskRevisionId
+    runtime_id: RuntimeId
+    model_config_snapshot_id: ModelConfigSnapshotId
+    workspace_capture: WorkspaceCapture
+    input: FrozenObject
+
+    @model_validator(mode="before")
+    @classmethod
+    def freeze_input(cls, value: object) -> object:
+        """Freeze the request input before model validation."""
+        if not isinstance(value, Mapping) or "input" not in value:
+            return value
+
+        data = dict(value)
+        data["input"] = _freeze_execution_input(data["input"])
+        return data
+
+
+class Execution(BaseModel):
+    """Stable identity of an execution across multiple attempts."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: ExecutionId
+    request: ExecutionRequest
+    created_at: Timestamp
+    status: ExecutionStatus = ExecutionStatus.PENDING
+    current_attempt_id: ExecutionAttemptId | None = None
+
+
+class ExecutionAttempt(BaseModel):
+    """One individual run of an execution."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: ExecutionAttemptId
+    execution_id: ExecutionId
+    attempt_number: int = Field(gt=0)
+    status: AttemptStatus = AttemptStatus.PENDING
+    created_at: Timestamp
+    started_at: Timestamp | None = None
+    finished_at: Timestamp | None = None
+    recovered_from_attempt_id: ExecutionAttemptId | None = None
+
+    @model_validator(mode="after")
+    def validate_timestamps(self) -> Self:
+        """Ensure attempt timestamps follow chronological order."""
+        if self.started_at is not None and self.started_at < self.created_at:
+            raise ValueError("Attempt cannot start before it was created.")
+
+        if self.finished_at is not None and self.finished_at < self.created_at:
+            raise ValueError("Attempt cannot finish before it was created.")
+
+        if (
+            self.started_at is not None
+            and self.finished_at is not None
+            and self.finished_at < self.started_at
+        ):
+            raise ValueError("Attempt cannot finish before it was started.")
+
+        return self

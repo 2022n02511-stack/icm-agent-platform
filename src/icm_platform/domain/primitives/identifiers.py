@@ -19,6 +19,7 @@ WorkspaceId = NewType("WorkspaceId", Identifier)
 WorkspaceSnapshotId = NewType("WorkspaceSnapshotId", Identifier)
 
 ExecutionId = NewType("ExecutionId", Identifier)
+ExecutionAttemptId = NewType("ExecutionAttemptId", Identifier)
 EventId = NewType("EventId", Identifier)
 ArtifactId = NewType("ArtifactId", Identifier)
 
