@@ -25,5 +25,6 @@ CorrelationId = NewType("CorrelationId", Identifier)
 ArtifactId = NewType("ArtifactId", Identifier)
 
 RuntimeId = NewType("RuntimeId", Identifier)
+RuntimeRevisionId = NewType("RuntimeRevisionId", Identifier)
 ModelConfigSnapshotId = NewType("ModelConfigSnapshotId", Identifier)
 CheckpointId = NewType("CheckpointId", Identifier)
