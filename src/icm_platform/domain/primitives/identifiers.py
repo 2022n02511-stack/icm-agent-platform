@@ -1,0 +1,27 @@
+"""Strongly typed identifiers used throughout the domain."""
+
+from typing import Annotated, NewType
+
+from pydantic import StringConstraints
+
+Identifier = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+]
+
+AgentId = NewType("AgentId", Identifier)
+AgentRevisionId = NewType("AgentRevisionId", Identifier)
+
+TaskId = NewType("TaskId", Identifier)
+TaskRevisionId = NewType("TaskRevisionId", Identifier)
+
+WorkspaceId = NewType("WorkspaceId", Identifier)
+WorkspaceSnapshotId = NewType("WorkspaceSnapshotId", Identifier)
+
+ExecutionId = NewType("ExecutionId", Identifier)
+EventId = NewType("EventId", Identifier)
+ArtifactId = NewType("ArtifactId", Identifier)
+
+RuntimeId = NewType("RuntimeId", Identifier)
+ModelConfigSnapshotId = NewType("ModelConfigSnapshotId", Identifier)
+CheckpointId = NewType("CheckpointId", Identifier)
