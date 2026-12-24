@@ -8,6 +8,7 @@ from icm_platform.domain.executions.models import (
     ExecutionStatus,
     WorkspaceCapture,
 )
+from icm_platform.domain.executions.policy import ExecutionPolicy
 
 __all__ = [
     "AttemptStatus",
@@ -15,5 +16,6 @@ __all__ = [
     "ExecutionAttempt",
     "ExecutionRequest",
     "ExecutionStatus",
+    "ExecutionPolicy",
     "WorkspaceCapture",
 ]

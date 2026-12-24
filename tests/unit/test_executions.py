@@ -10,6 +10,7 @@ from icm_platform.domain.executions import (
     AttemptStatus,
     Execution,
     ExecutionAttempt,
+    ExecutionPolicy,
     ExecutionRequest,
     ExecutionStatus,
     WorkspaceCapture,
@@ -241,3 +242,34 @@ def test_execution_attempt_rejects_finish_before_start() -> None:
             started_at=datetime(2026, 12, 26, tzinfo=UTC),
             finished_at=datetime(2026, 12, 25, tzinfo=UTC),
         )
+
+
+def test_execution_request_uses_default_policy() -> None:
+    request = make_request()
+
+    assert request.policy == ExecutionPolicy()
+
+
+def test_execution_request_preserves_explicit_policy() -> None:
+    policy = ExecutionPolicy(max_retries=3, timeout_seconds=120)
+
+    request = make_request(policy=policy)
+
+    assert request.policy is policy
+    assert request.policy.max_retries == 3
+    assert request.policy.timeout_seconds == 120
+
+
+def test_execution_requests_have_independent_default_policies() -> None:
+    first = make_request()
+    second = make_request()
+
+    assert first.policy == second.policy
+    assert first.policy is not second.policy
+
+
+def test_execution_request_policy_is_immutable() -> None:
+    request = make_request()
+
+    with pytest.raises(ValidationError):
+        request.policy.max_retries = 5  # type: ignore[misc]

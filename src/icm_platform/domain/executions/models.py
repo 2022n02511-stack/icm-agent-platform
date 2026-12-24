@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from icm_platform.domain.executions.policy import ExecutionPolicy
 from icm_platform.domain.primitives import (
     AgentRevisionId,
     ExecutionAttemptId,
@@ -95,6 +96,7 @@ class ExecutionRequest(BaseModel):
     runtime_id: RuntimeId
     model_config_snapshot_id: ModelConfigSnapshotId
     workspace_capture: WorkspaceCapture
+    policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     input: FrozenObject
 
     @model_validator(mode="before")
