@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "A runtime-independent platform for defining, executing, and orchestrating agents built around ICM workspaces."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "pydantic>=2.0",
+    "typing-extensions>=4.12",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
