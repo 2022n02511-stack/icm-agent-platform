@@ -28,3 +28,5 @@ RuntimeId = NewType("RuntimeId", Identifier)
 RuntimeRevisionId = NewType("RuntimeRevisionId", Identifier)
 ModelConfigSnapshotId = NewType("ModelConfigSnapshotId", Identifier)
 CheckpointId = NewType("CheckpointId", Identifier)
+
+ProviderId = NewType("ProviderId", Identifier)

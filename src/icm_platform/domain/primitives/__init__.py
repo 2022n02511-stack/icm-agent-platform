@@ -11,6 +11,7 @@ from icm_platform.domain.primitives.identifiers import (
     ExecutionId,
     Identifier,
     ModelConfigSnapshotId,
+    ProviderId,
     RuntimeId,
     RuntimeRevisionId,
     TaskId,
@@ -54,4 +55,5 @@ __all__ = [
     "freeze_json",
     "thaw_json",
     "utc_now",
+    "ProviderId",
 ]
