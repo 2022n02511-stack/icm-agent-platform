@@ -1,5 +1,6 @@
 """Execution event domain models."""
 
+from icm_platform.domain.events.drafts import ExecutionEventDraft
 from icm_platform.domain.events.models import (
     ExecutionEvent,
     ExecutionEventType,
@@ -8,4 +9,5 @@ from icm_platform.domain.events.models import (
 __all__ = [
     "ExecutionEvent",
     "ExecutionEventType",
+    "ExecutionEventDraft",
 ]
