@@ -29,6 +29,10 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "execution_attempts",
             "execution_events",
             "alembic_version",
+            "agents",
+            "agent_revisions",
+            "tasks",
+            "task_revisions",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -36,6 +40,6 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "c215c86e0c34"
+        assert revision == "925894284cb0"
     finally:
         engine.dispose()
