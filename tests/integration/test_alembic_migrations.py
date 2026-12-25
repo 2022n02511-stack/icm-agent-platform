@@ -36,6 +36,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "workspaces",
             "workspace_snapshots",
             "workspace_snapshot_files",
+            "artifacts",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -43,7 +44,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "af323b44ffe0"
+        assert revision == "5a6a246c9ec6"
     finally:
         engine.dispose()
 
