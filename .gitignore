@@ -21,3 +21,8 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3

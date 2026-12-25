@@ -1,0 +1,263 @@
+"""Integration tests for SQLite-backed execution lifecycle operations."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from icm_platform.application.execution_lifecycle import (
+    ExecutionLifecycleApplicationService,
+)
+from icm_platform.domain.events import ExecutionEventType
+from icm_platform.domain.executions import (
+    AttemptStatus,
+    ExecutionRequest,
+    ExecutionStatus,
+    WorkspaceCapture,
+)
+from icm_platform.domain.primitives import (
+    AgentRevisionId,
+    EventId,
+    ExecutionAttemptId,
+    ExecutionId,
+    ModelConfigSnapshotId,
+    RuntimeId,
+    TaskRevisionId,
+)
+from icm_platform.infrastructure.persistence.database import SQLiteDatabase
+from icm_platform.infrastructure.persistence.metadata import metadata
+from icm_platform.infrastructure.persistence.repositories.attempts import (
+    SQLiteExecutionAttemptRepository,
+)
+from icm_platform.infrastructure.persistence.repositories.events import (
+    SQLiteExecutionEventRepository,
+)
+from icm_platform.infrastructure.persistence.repositories.executions import (
+    SQLiteExecutionRepository,
+)
+from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
+
+
+@pytest.fixture
+def database(tmp_path):
+    """Create a SQLite database with the persistence schema."""
+    db = SQLiteDatabase(tmp_path / "lifecycle.db")
+    metadata.create_all(db.engine)
+    yield db
+    db.close()
+
+
+@pytest.fixture
+def repositories(database):
+    """Create all SQLite execution repositories."""
+    provider = database.connection_provider
+
+    return (
+        SQLiteExecutionRepository(provider),
+        SQLiteExecutionAttemptRepository(provider),
+        SQLiteExecutionEventRepository(provider),
+    )
+
+
+@pytest.fixture
+def service(database, repositories):
+    """Create the execution lifecycle application service."""
+    return ExecutionLifecycleApplicationService(
+        execution_repository=repositories[0],
+        attempt_repository=repositories[1],
+        event_repository=repositories[2],
+        unit_of_work=SQLiteUnitOfWork(database),
+    )
+
+
+@pytest.fixture
+def execution_request():
+    """Build a representative execution request."""
+    return ExecutionRequest(
+        agent_revision_id=AgentRevisionId("agent-revision-1"),
+        task_revision_id=TaskRevisionId("task-revision-1"),
+        runtime_id=RuntimeId("runtime-1"),
+        model_config_snapshot_id=ModelConfigSnapshotId("model-config-1"),
+        workspace_capture=WorkspaceCapture(
+            failure_reason="Workspace snapshot unavailable."
+        ),
+        input={"prompt": "Hello"},
+    )
+
+
+def test_execution_lifecycle_persists_across_transactions(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """Create, attach, start, and finish persist a complete execution."""
+    execution_id = ExecutionId("execution-1")
+    attempt_id = ExecutionAttemptId("attempt-1")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    created = service.create(execution_id, execution_request, base_time)
+
+    assert created.status == ExecutionStatus.PENDING
+
+    attached_execution, attempt = service.attach_initial_attempt(
+        execution_id,
+        attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+
+    assert attached_execution.current_attempt_id == attempt_id
+    assert attempt.status == AttemptStatus.PENDING
+
+    started_execution, started_attempt = service.start(
+        execution_id,
+        EventId("event-started"),
+        base_time + timedelta(seconds=2),
+    )
+
+    assert started_execution.status == ExecutionStatus.RUNNING
+    assert started_attempt.status == AttemptStatus.RUNNING
+
+    finished_execution, finished_attempt = service.finish(
+        execution_id,
+        AttemptStatus.SUCCEEDED,
+        EventId("event-succeeded"),
+        base_time + timedelta(seconds=3),
+    )
+
+    assert finished_execution.status == ExecutionStatus.SUCCEEDED
+    assert finished_attempt.status == AttemptStatus.SUCCEEDED
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    # Read everything again in a separate transaction.
+    with SQLiteUnitOfWork(database)():
+        restored_execution = execution_repository.get(execution_id)
+        restored_attempts = attempt_repository.list_by_execution(execution_id)
+        restored_events = event_repository.list_by_execution(execution_id)
+
+    assert restored_execution == finished_execution
+    assert restored_attempts == [finished_attempt]
+    assert [event.sequence for event in restored_events] == [1, 2]
+    assert [event.event_type for event in restored_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_SUCCEEDED,
+    ]
+    assert [event.id for event in restored_events] == [
+        EventId("event-started"),
+        EventId("event-succeeded"),
+    ]
+
+
+def test_finish_rolls_back_state_when_event_persistence_fails(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """A failed terminal-event write rolls back all finish changes."""
+    execution_id = ExecutionId("execution-rollback")
+    attempt_id = ExecutionAttemptId("attempt-rollback")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-rollback-started"),
+        base_time + timedelta(seconds=2),
+    )
+
+    event_repository = repositories[2]
+    original_save = event_repository.save
+
+    def fail_on_terminal_event(event):
+        if event.event_type == ExecutionEventType.ATTEMPT_SUCCEEDED:
+            raise RuntimeError("Simulated event persistence failure.")
+        original_save(event)
+
+    event_repository.save = fail_on_terminal_event
+
+    with pytest.raises(RuntimeError, match="Simulated event persistence failure"):
+        service.finish(
+            execution_id,
+            AttemptStatus.SUCCEEDED,
+            EventId("event-rollback-succeeded"),
+            base_time + timedelta(seconds=3),
+        )
+
+    event_repository.save = original_save
+
+    execution_repository, attempt_repository, _ = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.status == ExecutionStatus.RUNNING
+    assert persisted_attempts[0].status == AttemptStatus.RUNNING
+    assert len(persisted_events) == 1
+    assert persisted_events[0].event_type == ExecutionEventType.ATTEMPT_STARTED
+
+
+def test_recovery_persists_new_attempt_and_preserves_history(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """Recovery preserves the interrupted attempt and creates a new one."""
+    execution_id = ExecutionId("execution-recovery")
+    first_attempt_id = ExecutionAttemptId("attempt-first")
+    recovered_attempt_id = ExecutionAttemptId("attempt-recovered")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        first_attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-recovery-started"),
+        base_time + timedelta(seconds=2),
+    )
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-recovery-interrupted"),
+        base_time + timedelta(seconds=3),
+    )
+
+    recovered_execution, recovered_attempt = service.recover(
+        execution_id,
+        first_attempt_id,
+        recovered_attempt_id,
+        base_time + timedelta(seconds=4),
+    )
+
+    assert recovered_execution.status == ExecutionStatus.PENDING
+    assert recovered_execution.current_attempt_id == recovered_attempt_id
+    assert recovered_attempt.attempt_number == 2
+    assert recovered_attempt.status == AttemptStatus.PENDING
+    assert recovered_attempt.recovered_from_attempt_id == first_attempt_id
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution == recovered_execution
+    assert len(persisted_attempts) == 2
+    assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
+    assert persisted_attempts[1] == recovered_attempt
+    assert [event.sequence for event in persisted_events] == [1, 2]
+    assert persisted_events[1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
