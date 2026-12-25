@@ -43,4 +43,9 @@ execution_attempts = Table(
         "attempt_number",
         name="uq_execution_attempt_number",
     ),
+    UniqueConstraint(
+        "execution_id",
+        "id",
+        name="uq_execution_attempt_execution_id_id",
+    ),
 )

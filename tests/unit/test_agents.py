@@ -110,3 +110,22 @@ def test_agent_revision_is_frozen() -> None:
 
     with pytest.raises(ValidationError):
         revision.name = "Changed Name"  # type: ignore[misc]
+
+
+def test_configuration_object_equality_ignores_key_order() -> None:
+    first = make_revision(
+        configuration={
+            "temperature": 0.2,
+            "tools": ["search"],
+            "settings": {"verbose": True},
+        }
+    )
+    second = make_revision(
+        configuration={
+            "settings": {"verbose": True},
+            "tools": ["search"],
+            "temperature": 0.2,
+        }
+    )
+
+    assert first.configuration == second.configuration

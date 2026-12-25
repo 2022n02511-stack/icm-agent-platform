@@ -5,6 +5,7 @@ from icm_platform.domain.workspaces.models import (
     WorkspaceMembership,
     WorkspaceRole,
     WorkspaceSnapshot,
+    WorkspaceSnapshotFile,
     WorkspaceStatus,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "WorkspaceMembership",
     "WorkspaceRole",
     "WorkspaceSnapshot",
+    "WorkspaceSnapshotFile",
     "WorkspaceStatus",
 ]

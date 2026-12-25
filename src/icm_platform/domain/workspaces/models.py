@@ -1,8 +1,10 @@
 """Workspace identity, membership, and snapshot models."""
 
 from enum import StrEnum
+from pathlib import PurePosixPath
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from icm_platform.domain.primitives import (
     AgentId,
@@ -59,8 +61,57 @@ class WorkspaceMembership(BaseModel):
         return normalized
 
 
+class WorkspaceSnapshotFile(BaseModel):
+    """Immutable manifest entry for one captured workspace file."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str = Field(min_length=1)
+    content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size_bytes: int = Field(ge=0)
+    storage_ref: str = Field(min_length=1)
+
+    @field_validator("path")
+    @classmethod
+    def validate_path(cls, value: str) -> str:
+        """Require a normalized, safe workspace-relative POSIX path."""
+        normalized = value.strip()
+
+        if (
+            not normalized
+            or "\x00" in normalized
+            or "\\" in normalized
+            or (
+                len(normalized) >= 2
+                and normalized[0].isalpha()
+                and normalized[1] == ":"
+            )
+        ):
+            raise ValueError("Snapshot file path must be a safe relative path.")
+
+        path = PurePosixPath(normalized)
+
+        if (
+            path.is_absolute()
+            or any(part in {"", ".", ".."} for part in normalized.split("/"))
+            or not path.parts
+        ):
+            raise ValueError("Snapshot file path must be a safe relative path.")
+
+        return normalized
+
+    @field_validator("storage_ref")
+    @classmethod
+    def normalize_storage_ref(cls, value: str) -> str:
+        """Trim and reject empty storage references."""
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Storage reference must not be empty.")
+        return normalized
+
+
 class WorkspaceSnapshot(BaseModel):
-    """Immutable reference to an exact workspace state."""
+    """Immutable reference to an exact workspace state and its file manifest."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -70,3 +121,19 @@ class WorkspaceSnapshot(BaseModel):
     content_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     created_at: Timestamp
     created_by: AgentId | None = None
+    files: tuple[WorkspaceSnapshotFile, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_manifest(self) -> Self:
+        """Require unique paths and deterministic manifest ordering."""
+        paths = [file.path for file in self.files]
+
+        if len(paths) != len(set(paths)):
+            raise ValueError("Workspace snapshot manifest contains duplicate paths.")
+
+        object.__setattr__(
+            self,
+            "files",
+            tuple(sorted(self.files, key=lambda file: file.path)),
+        )
+        return self

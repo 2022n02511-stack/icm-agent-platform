@@ -7,9 +7,13 @@ from sqlalchemy.exc import IntegrityError
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.tables import (
+    agent_revisions,
+    agents,
     execution_attempts,
     execution_events,
     executions,
+    task_revisions,
+    tasks,
 )
 
 
@@ -31,6 +35,10 @@ def test_schema_creates_all_persistence_tables(database):
         "executions",
         "execution_attempts",
         "execution_events",
+        "agents",
+        "agent_revisions",
+        "tasks",
+        "task_revisions",
     }.issubset(table_names)
 
 
@@ -151,4 +159,98 @@ def test_event_references_existing_attempt(database):
                     timestamp="2026-12-25T12:00:00+00:00",
                     payload="{}",
                 )
+            )
+
+
+def test_agent_revision_references_existing_agent(database):
+    with database.engine.begin() as connection:
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                agent_revisions.insert().values(
+                    id="revision-1",
+                    agent_id="missing-agent",
+                    revision_number=1,
+                    name="Test agent",
+                    description=None,
+                    runtime_id="runtime-1",
+                    model_config_snapshot_id="config-1",
+                    configuration="{}",
+                    created_at="2026-12-25T12:00:00+00:00",
+                )
+            )
+
+
+def test_agent_revision_number_is_unique_per_agent(database):
+    with database.engine.begin() as connection:
+        connection.execute(
+            agents.insert().values(
+                id="agent-1",
+                created_at="2026-12-25T12:00:00+00:00",
+                current_revision_id=None,
+                status="active",
+            )
+        )
+        values = {
+            "agent_id": "agent-1",
+            "revision_number": 1,
+            "name": "Test agent",
+            "description": None,
+            "runtime_id": "runtime-1",
+            "model_config_snapshot_id": "config-1",
+            "configuration": "{}",
+            "created_at": "2026-12-25T12:00:00+00:00",
+        }
+        connection.execute(agent_revisions.insert().values(id="revision-1", **values))
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                agent_revisions.insert().values(id="revision-2", **values)
+            )
+
+
+def test_task_revision_references_existing_task(database):
+    with database.engine.begin() as connection:
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                task_revisions.insert().values(
+                    id="revision-1",
+                    task_id="missing-task",
+                    revision_number=1,
+                    name="Test task",
+                    description=None,
+                    instructions="Complete the task",
+                    input_schema=None,
+                    expected_output_schema=None,
+                    constraints="[]",
+                    created_at="2026-12-25T12:00:00+00:00",
+                )
+            )
+
+
+def test_task_revision_number_is_unique_per_task(database):
+    with database.engine.begin() as connection:
+        connection.execute(
+            tasks.insert().values(
+                id="task-1",
+                created_at="2026-12-25T12:00:00+00:00",
+                current_revision_id=None,
+                status="active",
+            )
+        )
+        values = {
+            "task_id": "task-1",
+            "revision_number": 1,
+            "name": "Test task",
+            "description": None,
+            "instructions": "Complete the task",
+            "input_schema": None,
+            "expected_output_schema": None,
+            "constraints": "[]",
+            "created_at": "2026-12-25T12:00:00+00:00",
+        }
+        connection.execute(task_revisions.insert().values(id="revision-1", **values))
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                task_revisions.insert().values(id="revision-2", **values)
             )

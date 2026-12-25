@@ -29,6 +29,14 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "execution_attempts",
             "execution_events",
             "alembic_version",
+            "agents",
+            "agent_revisions",
+            "tasks",
+            "task_revisions",
+            "workspaces",
+            "workspace_snapshots",
+            "workspace_snapshot_files",
+            "artifacts",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -36,6 +44,31 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "c215c86e0c34"
+        assert revision == "5a6a246c9ec6"
+    finally:
+        engine.dispose()
+
+
+def test_workspace_migration_can_be_downgraded(tmp_path: Path) -> None:
+    database_path = tmp_path / "downgrade.db"
+    database_url = f"sqlite:///{database_path}"
+
+    project_root = Path(__file__).resolve().parents[2]
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+
+    command.upgrade(config, "head")
+    command.downgrade(config, "925894284cb0")
+
+    engine = create_engine(database_url)
+    try:
+        tables = set(inspect(engine).get_table_names())
+
+        assert "workspaces" not in tables
+        assert "workspace_snapshots" not in tables
+        assert "workspace_snapshot_files" not in tables
+        assert "agents" in tables
+        assert "tasks" in tables
+        assert "executions" in tables
     finally:
         engine.dispose()

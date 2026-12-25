@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class FrozenObject(Mapping[str, object]):
     """An immutable JSON object."""
 
@@ -35,6 +35,16 @@ class FrozenObject(Mapping[str, object]):
 
     def __len__(self) -> int:
         return len(self._items)
+
+    def __eq__(self, other: object) -> bool:
+        """Compare JSON objects without depending on key insertion order."""
+        if not isinstance(other, Mapping):
+            return NotImplemented
+
+        if len(self) != len(other):
+            return False
+
+        return all(key in other and value == other[key] for key, value in self._items)
 
 
 JSONValue = None | bool | int | float | str | tuple[object, ...] | FrozenObject

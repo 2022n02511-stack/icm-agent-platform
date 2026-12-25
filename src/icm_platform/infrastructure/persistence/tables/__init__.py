@@ -1,13 +1,35 @@
 """SQLAlchemy Core persistence tables."""
 
+from icm_platform.infrastructure.persistence.tables.agents import (
+    agent_revisions,
+    agents,
+)
+from icm_platform.infrastructure.persistence.tables.artifacts import artifacts
 from icm_platform.infrastructure.persistence.tables.events import execution_events
 from icm_platform.infrastructure.persistence.tables.executions import (
     execution_attempts,
     executions,
 )
+from icm_platform.infrastructure.persistence.tables.tasks import (
+    task_revisions,
+    tasks,
+)
+from icm_platform.infrastructure.persistence.tables.workspaces import (
+    workspace_snapshot_files,
+    workspace_snapshots,
+    workspaces,
+)
 
 __all__ = [
+    "agent_revisions",
+    "agents",
     "execution_attempts",
     "execution_events",
     "executions",
+    "task_revisions",
+    "tasks",
+    "workspace_snapshot_files",
+    "workspace_snapshots",
+    "workspaces",
+    "artifacts",
 ]

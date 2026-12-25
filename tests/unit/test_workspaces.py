@@ -10,6 +10,7 @@ from icm_platform.domain.workspaces import (
     WorkspaceMembership,
     WorkspaceRole,
     WorkspaceSnapshot,
+    WorkspaceSnapshotFile,
     WorkspaceStatus,
 )
 
@@ -140,3 +141,160 @@ def test_workspace_snapshot_is_frozen() -> None:
 
     with pytest.raises(ValidationError):
         snapshot.version = 2  # type: ignore[misc]
+
+
+def make_snapshot_file(**overrides: object) -> WorkspaceSnapshotFile:
+    values: dict[str, object] = {
+        "path": "references/conventions.md",
+        "content_digest": "a" * 64,
+        "size_bytes": 128,
+        "storage_ref": "sha256:" + "a" * 64,
+    }
+    values.update(overrides)
+    return WorkspaceSnapshotFile.model_validate(values)
+
+
+def test_workspace_snapshot_file_preserves_content_reference() -> None:
+    file = make_snapshot_file()
+
+    assert file.path == "references/conventions.md"
+    assert file.content_digest == "a" * 64
+    assert file.size_bytes == 128
+    assert file.storage_ref == "sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        "   ",
+        "/etc/passwd",
+        "../outside.txt",
+        "references/../../outside.txt",
+        "./relative.txt",
+        "references/./file.md",
+        "references//file.md",
+        "C:\\outside.txt",
+    ],
+)
+def test_workspace_snapshot_file_rejects_unsafe_paths(path: str) -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(path=path)
+
+
+def test_workspace_snapshot_file_normalizes_path_whitespace() -> None:
+    file = make_snapshot_file(path="  references/file.md  ")
+
+    assert file.path == "references/file.md"
+
+
+@pytest.mark.parametrize(
+    "digest",
+    ["", "A" * 64, "g" * 64, "a" * 63, "a" * 65],
+)
+def test_workspace_snapshot_file_rejects_invalid_digest(digest: str) -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(content_digest=digest)
+
+
+@pytest.mark.parametrize("size", [-1, -100])
+def test_workspace_snapshot_file_rejects_negative_size(size: int) -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(size_bytes=size)
+
+
+def test_workspace_snapshot_file_accepts_empty_content() -> None:
+    file = make_snapshot_file(size_bytes=0)
+
+    assert file.size_bytes == 0
+
+
+def test_workspace_snapshot_file_normalizes_storage_reference() -> None:
+    file = make_snapshot_file(storage_ref="  sha256:" + "a" * 64 + "  ")
+
+    assert file.storage_ref == "sha256:" + "a" * 64
+
+
+def test_workspace_snapshot_file_rejects_empty_storage_reference() -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(storage_ref="   ")
+
+
+def test_workspace_snapshot_file_is_frozen() -> None:
+    file = make_snapshot_file()
+
+    with pytest.raises(ValidationError):
+        file.path = "changed.md"  # type: ignore[misc]
+
+
+def test_workspace_snapshot_file_rejects_null_byte_path() -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(path="references/file\x00.md")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C:outside.txt",
+        "//server/share/file.txt",
+        "references/../outside.txt",
+    ],
+)
+def test_workspace_snapshot_file_rejects_platform_specific_or_traversal_paths(
+    path: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        make_snapshot_file(path=path)
+
+
+def test_workspace_snapshot_file_accepts_nested_relative_path() -> None:
+    file = make_snapshot_file(path="references/guides/setup/installation.md")
+
+    assert file.path == "references/guides/setup/installation.md"
+
+
+def test_workspace_snapshot_defaults_to_empty_manifest() -> None:
+    snapshot = make_snapshot()
+
+    assert snapshot.files == ()
+
+
+def test_workspace_snapshot_preserves_manifest_entries() -> None:
+    first = make_snapshot_file(path="references/a.md")
+    second = make_snapshot_file(path="references/b.md")
+
+    snapshot = make_snapshot(files=(first, second))
+
+    assert snapshot.files == (first, second)
+
+
+def test_workspace_snapshot_orders_manifest_by_path() -> None:
+    first = make_snapshot_file(path="references/a.md")
+    second = make_snapshot_file(path="references/b.md")
+
+    snapshot = make_snapshot(files=(second, first))
+
+    assert tuple(file.path for file in snapshot.files) == (
+        "references/a.md",
+        "references/b.md",
+    )
+
+
+def test_workspace_snapshot_rejects_duplicate_manifest_paths() -> None:
+    first = make_snapshot_file(path="references/a.md")
+    duplicate = make_snapshot_file(
+        path="references/a.md",
+        content_digest="b" * 64,
+        storage_ref="sha256:" + "b" * 64,
+    )
+
+    with pytest.raises(ValidationError, match="duplicate"):
+        make_snapshot(files=(first, duplicate))
+
+
+def test_workspace_snapshot_manifest_is_immutable() -> None:
+    file = make_snapshot_file()
+    snapshot = make_snapshot(files=(file,))
+
+    with pytest.raises(ValidationError):
+        snapshot.files = ()  # type: ignore[misc]
