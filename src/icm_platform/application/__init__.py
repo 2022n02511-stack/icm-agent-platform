@@ -9,3 +9,13 @@ from icm_platform.application.execution_lifecycle import (
 from icm_platform.application.task_registration import (
     TaskRegistrationApplicationService as TaskRegistrationApplicationService,
 )
+from icm_platform.application.workspace_snapshot_capture import (
+    WorkspaceSnapshotCaptureApplicationService,
+)
+
+__all__ = [
+    "AgentRegistrationApplicationService",
+    "ExecutionLifecycleApplicationService",
+    "TaskRegistrationApplicationService",
+    "WorkspaceSnapshotCaptureApplicationService",
+]
