@@ -3,6 +3,9 @@
 from icm_platform.application.agent_registration import (
     AgentRegistrationApplicationService as AgentRegistrationApplicationService,
 )
+from icm_platform.application.artifact_storage import (
+    ArtifactStorageApplicationService,
+)
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService as ExecutionLifecycleApplicationService,
 )
@@ -18,4 +21,5 @@ __all__ = [
     "ExecutionLifecycleApplicationService",
     "TaskRegistrationApplicationService",
     "WorkspaceSnapshotCaptureApplicationService",
+    "ArtifactStorageApplicationService",
 ]
