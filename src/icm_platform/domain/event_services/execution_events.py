@@ -83,3 +83,61 @@ class ExecutionEventService:
             timestamp=draft.timestamp,
             payload=draft.payload,
         )
+
+    def validate_history(
+        self,
+        events: Sequence[ExecutionEvent],
+        attempts: Sequence[ExecutionAttempt],
+    ) -> None:
+        """Validate the integrity of a complete execution event history."""
+        attempt_by_id: dict[str, ExecutionAttempt] = {}
+
+        for attempt in attempts:
+            if attempt.id in attempt_by_id:
+                raise ValueError("Duplicate attempt ID in execution history.")
+
+            attempt_by_id[attempt.id] = attempt
+
+        execution_ids = {attempt.execution_id for attempt in attempts}
+
+        if len(execution_ids) > 1:
+            raise ValueError("Attempts belong to different executions.")
+
+        event_ids: set[str] = set()
+        sequence_numbers: set[int] = set()
+        terminal_attempts: set[str] = set()
+
+        ordered_events = sorted(events, key=lambda event: event.sequence)
+
+        for event in ordered_events:
+            if event.id in event_ids:
+                raise ValueError("Duplicate event ID in execution history.")
+
+            event_ids.add(event.id)
+
+            if event.sequence in sequence_numbers:
+                raise ValueError("Duplicate sequence number in execution history.")
+
+            sequence_numbers.add(event.sequence)
+
+            event_attempt = attempt_by_id.get(event.attempt_id)
+
+            if event_attempt is None:
+                raise ValueError("Event references an unknown attempt.")
+
+            if event.execution_id != event_attempt.execution_id:
+                raise ValueError("Event execution does not match its attempt.")
+
+            if attempt.execution_id not in execution_ids:
+                raise ValueError("Event belongs to an unknown execution.")
+
+            if event.attempt_id in terminal_attempts:
+                raise ValueError("Event appears after its attempt's terminal event.")
+
+            if event.event_type in _TERMINAL_EVENT_TYPES:
+                terminal_attempts.add(event.attempt_id)
+
+        expected_sequences = set(range(1, len(events) + 1))
+
+        if sequence_numbers != expected_sequences:
+            raise ValueError("Event sequence numbers must be contiguous from 1.")
