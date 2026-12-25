@@ -1,0 +1,41 @@
+"""Tests for Alembic database migrations."""
+
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect
+
+
+def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
+    """A fresh SQLite database receives the complete persistence schema."""
+    database_path = tmp_path / "fresh.db"
+    database_url = f"sqlite:///{database_path}"
+
+    project_root = Path(__file__).resolve().parents[2]
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+
+    command.upgrade(config, "head")
+
+    engine = create_engine(database_url)
+
+    try:
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
+
+        assert {
+            "executions",
+            "execution_attempts",
+            "execution_events",
+            "alembic_version",
+        }.issubset(tables)
+
+        with engine.connect() as connection:
+            revision = connection.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+
+        assert revision == "c215c86e0c34"
+    finally:
+        engine.dispose()

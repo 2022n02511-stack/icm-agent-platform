@@ -5,7 +5,9 @@ description = "A runtime-independent platform for defining, executing, and orche
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "alembic>=1.20.1",
     "pydantic>=2.0",
+    "sqlalchemy>=2.1.10",
     "typing-extensions>=4.12",
 ]
 
