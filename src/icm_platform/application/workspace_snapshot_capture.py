@@ -91,6 +91,17 @@ class WorkspaceSnapshotCaptureApplicationService:
         self._id_factory = id_factory
         self._clock = clock
 
+    def _require_active_workspace(self, workspace_id: WorkspaceId) -> Workspace:
+        workspace = self._repository.get_workspace(workspace_id)
+
+        if workspace is None:
+            raise ValueError(f"Workspace not found: {workspace_id}")
+
+        if workspace.status is WorkspaceStatus.ARCHIVED:
+            raise ValueError(f"Workspace is archived: {workspace_id}")
+
+        return workspace
+
     def capture(
         self,
         workspace_id: WorkspaceId,
@@ -98,6 +109,12 @@ class WorkspaceSnapshotCaptureApplicationService:
         created_by: AgentId | None = None,
     ) -> WorkspaceSnapshot:
         """Capture every discovered file and persist its snapshot manifest."""
+
+        # Preflight: reject missing or archived workspaces before doing any
+        # filesystem work or writing content blobs.
+        with self._unit_of_work():
+            self._require_active_workspace(workspace_id)
+
         root = workspace_root.resolve(strict=True)
         if not root.is_dir():
             raise ValueError("Workspace root must be a directory.")
@@ -110,22 +127,16 @@ class WorkspaceSnapshotCaptureApplicationService:
 
         files_to_capture = self._read_discovered_files(root, discovery.files)
 
-        # Complete filesystem reads and content storage before opening a
-        # database transaction. Failed reads never persist partial metadata.
+        # Filesystem reads and blob storage remain outside database transactions.
         manifest = [
             self._store_file(relative_path, content)
             for relative_path, content in files_to_capture
         ]
         manifest.sort(key=lambda entry: entry.path)
 
+        # Final validation: workspace status may have changed during capture.
         with self._unit_of_work():
-            workspace = self._repository.get_workspace(workspace_id)
-
-            if workspace is None:
-                raise ValueError(f"Workspace not found: {workspace_id}")
-
-            if workspace.status is WorkspaceStatus.ARCHIVED:
-                raise ValueError(f"Workspace is archived: {workspace_id}")
+            self._require_active_workspace(workspace_id)
 
             snapshots = self._repository.list_snapshots(workspace_id)
             version = (

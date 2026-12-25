@@ -474,3 +474,76 @@ def test_reads_and_stores_content_outside_database_transaction(
 
     assert len(snapshot.files) == 2
     assert not tracking_uow.active
+
+
+def test_rejects_unknown_workspace_before_reading_or_storing_content(
+    service: WorkspaceSnapshotCaptureApplicationService,
+    capture_dependencies: dict[str, object],
+    workspace_root: Path,
+) -> None:
+    dependencies = capture_dependencies
+    reader = dependencies["reader"]
+    storage = dependencies["storage"]
+
+    with pytest.raises(ValueError, match="Workspace not found"):
+        service.capture(WorkspaceId("missing"), workspace_root)
+
+    assert reader.read_paths == []
+    assert storage.blobs == {}
+    assert dependencies["repository"].saved == []
+
+
+def test_rejects_archived_workspace_before_reading_or_storing_content(
+    capture_dependencies: dict[str, object],
+    workspace_root: Path,
+) -> None:
+    dependencies = capture_dependencies
+    repository = dependencies["repository"]
+    repository.workspace = repository.workspace.model_copy(
+        update={"status": WorkspaceStatus.ARCHIVED}
+    )
+
+    service = WorkspaceSnapshotCaptureApplicationService(
+        repository=repository,
+        discovery_reader=dependencies["discovery"],
+        file_reader=dependencies["reader"],
+        content_storage=dependencies["storage"],
+        unit_of_work=dependencies["unit_of_work"],
+        id_factory=dependencies["id_factory"],
+        clock=dependencies["clock"],
+    )
+
+    with pytest.raises(ValueError, match="archived"):
+        service.capture(WORKSPACE_ID, workspace_root)
+
+    assert dependencies["reader"].read_paths == []
+    assert dependencies["storage"].blobs == {}
+    assert repository.saved == []
+
+
+def test_rechecks_workspace_status_before_persisting_snapshot(
+    service: WorkspaceSnapshotCaptureApplicationService,
+    capture_dependencies: dict[str, object],
+    workspace_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository = capture_dependencies["repository"]
+    active_workspace = repository.workspace
+    archived_workspace = active_workspace.model_copy(
+        update={"status": WorkspaceStatus.ARCHIVED}
+    )
+    calls = 0
+
+    def get_workspace(workspace_id: WorkspaceId) -> Workspace | None:
+        nonlocal calls
+        calls += 1
+        return active_workspace if calls == 1 else archived_workspace
+
+    monkeypatch.setattr(repository, "get_workspace", get_workspace)
+
+    with pytest.raises(ValueError, match="archived"):
+        service.capture(WORKSPACE_ID, workspace_root)
+
+    assert calls == 2
+    assert repository.saved == []
+    assert repository.snapshots == {}
