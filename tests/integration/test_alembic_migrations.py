@@ -37,6 +37,8 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "workspace_snapshots",
             "workspace_snapshot_files",
             "artifacts",
+            "runtime_revisions",
+            "runtimes",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -44,7 +46,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "5a6a246c9ec6"
+        assert revision == "7b3e9c1a4d62"
     finally:
         engine.dispose()
 
@@ -70,5 +72,7 @@ def test_workspace_migration_can_be_downgraded(tmp_path: Path) -> None:
         assert "agents" in tables
         assert "tasks" in tables
         assert "executions" in tables
+        assert "runtimes" not in tables
+        assert "runtime_revisions" not in tables
     finally:
         engine.dispose()
