@@ -25,6 +25,7 @@ def make_request(**overrides: object) -> ExecutionRequest:
         "agent_revision_id": "agent-revision-1",
         "task_revision_id": "task-revision-1",
         "runtime_id": "langgraph",
+        "runtime_revision_id": "runtime-revision-1",
         "model_config_snapshot_id": "model-config-1",
         "workspace_capture": {"snapshot_id": "snapshot-1"},
         "input": {
@@ -93,6 +94,7 @@ def test_execution_request_preserves_context() -> None:
     assert request.runtime_id == "langgraph"
     assert request.model_config_snapshot_id == "model-config-1"
     assert request.workspace_capture.snapshot_id == "snapshot-1"
+    assert request.runtime_revision_id == "runtime-revision-1"
 
 
 def test_execution_request_input_is_deeply_immutable() -> None:
@@ -273,3 +275,17 @@ def test_execution_request_policy_is_immutable() -> None:
 
     with pytest.raises(ValidationError):
         request.policy.max_retries = 5  # type: ignore[misc]
+
+
+def test_execution_request_requires_runtime_revision_id() -> None:
+    values: dict[str, object] = {
+        "agent_revision_id": "agent-revision-1",
+        "task_revision_id": "task-revision-1",
+        "runtime_id": "langgraph",
+        "model_config_snapshot_id": "model-config-1",
+        "workspace_capture": {"snapshot_id": "snapshot-1"},
+        "input": {},
+    }
+
+    with pytest.raises(ValidationError):
+        ExecutionRequest.model_validate(values)

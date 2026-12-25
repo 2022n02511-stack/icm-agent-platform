@@ -33,6 +33,7 @@ def make_request() -> ExecutionRequest:
         agent_revision_id=AgentRevisionId("agent-revision-1"),
         task_revision_id=TaskRevisionId("task-revision-1"),
         runtime_id=RuntimeId("runtime-1"),
+        runtime_revision_id="runtime-revision-1",
         model_config_snapshot_id=ModelConfigSnapshotId("model-config-1"),
         workspace_capture=WorkspaceCapture(
             failure_reason="Workspace snapshot unavailable."

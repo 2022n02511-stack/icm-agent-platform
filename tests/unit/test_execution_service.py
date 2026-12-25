@@ -23,6 +23,7 @@ def make_request() -> ExecutionRequest:
         agent_revision_id="agent-revision-1",
         task_revision_id="task-revision-1",
         runtime_id="langgraph",
+        runtime_revision_id="runtime-revision-1",
         model_config_snapshot_id="model-config-1",
         workspace_capture={"snapshot_id": "snapshot-1"},
         input={"topic": "agent platforms"},

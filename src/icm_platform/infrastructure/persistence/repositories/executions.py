@@ -42,6 +42,7 @@ class SQLiteExecutionRepository:
                     "agent_revision_id": str(execution.request.agent_revision_id),
                     "task_revision_id": str(execution.request.task_revision_id),
                     "runtime_id": str(execution.request.runtime_id),
+                    "runtime_revision_id": str(execution.request.runtime_revision_id),
                     "model_config_snapshot_id": str(
                         execution.request.model_config_snapshot_id
                     ),

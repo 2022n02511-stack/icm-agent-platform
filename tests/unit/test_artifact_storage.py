@@ -32,6 +32,7 @@ def make_execution(execution_id: ExecutionId = EXECUTION_ID) -> Execution:
             "agent_revision_id": "agent-revision-1",
             "task_revision_id": "task-revision-1",
             "runtime_id": "runtime-1",
+            "runtime_revision_id": "runtime-revision-1",
             "model_config_snapshot_id": "model-config-1",
             "workspace_capture": {"failure_reason": "No workspace snapshot."},
             "input": {},

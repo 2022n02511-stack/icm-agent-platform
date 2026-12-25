@@ -19,6 +19,7 @@ from icm_platform.domain.primitives import (
     FrozenObject,
     ModelConfigSnapshotId,
     RuntimeId,
+    RuntimeRevisionId,
     TaskRevisionId,
     Timestamp,
     WorkspaceSnapshotId,
@@ -94,6 +95,7 @@ class ExecutionRequest(BaseModel):
     agent_revision_id: AgentRevisionId
     task_revision_id: TaskRevisionId
     runtime_id: RuntimeId
+    runtime_revision_id: RuntimeRevisionId
     model_config_snapshot_id: ModelConfigSnapshotId
     workspace_capture: WorkspaceCapture
     policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
