@@ -13,6 +13,11 @@ from icm_platform.infrastructure.persistence.tables.tasks import (
     task_revisions,
     tasks,
 )
+from icm_platform.infrastructure.persistence.tables.workspaces import (
+    workspace_snapshot_files,
+    workspace_snapshots,
+    workspaces,
+)
 
 __all__ = [
     "agent_revisions",
@@ -22,4 +27,7 @@ __all__ = [
     "executions",
     "task_revisions",
     "tasks",
+    "workspace_snapshot_files",
+    "workspace_snapshots",
+    "workspaces",
 ]
