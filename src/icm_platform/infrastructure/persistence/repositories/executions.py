@@ -62,6 +62,7 @@ class SQLiteExecutionRepository:
                         "metadata": thaw_json(execution.request.policy.metadata),
                     },
                     "input": thaw_json(execution.request.input),
+                    "stage_path": execution.request.stage_path,
                 },
                 separators=(",", ":"),
                 sort_keys=True,

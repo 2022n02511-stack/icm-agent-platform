@@ -289,3 +289,36 @@ def test_execution_request_requires_runtime_revision_id() -> None:
 
     with pytest.raises(ValidationError):
         ExecutionRequest.model_validate(values)
+
+
+def test_execution_request_stage_path_defaults_to_none() -> None:
+    request = make_request()
+
+    assert request.stage_path is None
+
+
+def test_execution_request_accepts_icm_stage_path() -> None:
+    request = make_request(stage_path="stages/02-script")
+
+    assert request.stage_path == "stages/02-script"
+
+
+@pytest.mark.parametrize(
+    "stage_path",
+    [
+        "",
+        " ",
+        "/stages/02-script",
+        "../stages/02-script",
+        "stages/../outside",
+        "stages/",
+        "stages/02-script/output",
+        "other/02-script",
+        r"stages\02-script",
+    ],
+)
+def test_execution_request_rejects_invalid_stage_paths(
+    stage_path: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        make_request(stage_path=stage_path)

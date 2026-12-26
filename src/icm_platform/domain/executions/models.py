@@ -2,12 +2,14 @@
 
 from collections.abc import Mapping
 from enum import StrEnum
+from pathlib import PurePosixPath
 from typing import Self
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_validator,
     model_validator,
 )
 
@@ -100,6 +102,7 @@ class ExecutionRequest(BaseModel):
     workspace_capture: WorkspaceCapture
     policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     input: FrozenObject
+    stage_path: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -111,6 +114,30 @@ class ExecutionRequest(BaseModel):
         data = dict(value)
         data["input"] = _freeze_execution_input(data["input"])
         return data
+
+    @field_validator("stage_path")
+    @classmethod
+    def validate_stage_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        if not value or value != value.strip() or "\\" in value:
+            raise ValueError("Stage path must be a canonical workspace-relative path.")
+
+        path = PurePosixPath(value)
+
+        if (
+            path.is_absolute()
+            or len(path.parts) != 2
+            or path.parts[0] != "stages"
+            or path.parts[1] in {"", ".", ".."}
+            or path.as_posix() != value
+        ):
+            raise ValueError(
+                "Stage path must identify a direct child of the stages directory."
+            )
+
+        return value
 
 
 class Execution(BaseModel):

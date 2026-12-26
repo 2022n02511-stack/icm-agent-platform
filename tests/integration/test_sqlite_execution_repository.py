@@ -55,6 +55,7 @@ def execution():
             failure_reason="Workspace snapshot unavailable."
         ),
         input={"prompt": "Hello", "settings": {"temperature": 0.2}},
+        stage_path="stages/02-script",
     )
 
     return Execution(
