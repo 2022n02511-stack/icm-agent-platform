@@ -2,9 +2,16 @@
 
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, insert, inspect, update
+from sqlalchemy.exc import IntegrityError
+
+from icm_platform.infrastructure.persistence.tables.executions import (
+    execution_attempts,
+    executions,
+)
 
 
 def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
@@ -29,6 +36,24 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             and foreign_key["referred_table"] == "execution_attempts"
             and foreign_key["referred_columns"] == ["execution_id", "id"]
             for foreign_key in event_foreign_keys
+        )
+
+        attempt_foreign_keys = inspector.get_foreign_keys("execution_attempts")
+        execution_foreign_keys = inspector.get_foreign_keys("executions")
+
+        assert any(
+            foreign_key["constrained_columns"]
+            == ["execution_id", "recovered_from_attempt_id"]
+            and foreign_key["referred_table"] == "execution_attempts"
+            and foreign_key["referred_columns"] == ["execution_id", "id"]
+            for foreign_key in attempt_foreign_keys
+        )
+
+        assert any(
+            foreign_key["constrained_columns"] == ["id", "current_attempt_id"]
+            and foreign_key["referred_table"] == "execution_attempts"
+            and foreign_key["referred_columns"] == ["execution_id", "id"]
+            for foreign_key in execution_foreign_keys
         )
 
         tables = set(inspector.get_table_names())
@@ -57,7 +82,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "b89b22c1d428"
+        assert revision == "4e7d9a2c1b63"
     finally:
         engine.dispose()
 
@@ -87,5 +112,120 @@ def test_workspace_migration_can_be_downgraded(tmp_path: Path) -> None:
         assert "runtime_revisions" not in tables
         assert "model_providers" not in tables
         assert "model_config_snapshots" not in tables
+    finally:
+        engine.dispose()
+
+
+def test_execution_attempt_ownership_migration_upgrade_and_downgrade(
+    tmp_path: Path,
+) -> None:
+    """Ownership constraints are added and removed correctly."""
+    database_path = tmp_path / "attempt-ownership.db"
+    database_url = f"sqlite:///{database_path}"
+
+    project_root = Path(__file__).resolve().parents[2]
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+
+    # Start from the migration immediately before the new constraints.
+    command.upgrade(config, "b89b22c1d428")
+
+    engine = create_engine(database_url)
+    event.listen(
+        engine,
+        "connect",
+        lambda connection, _: connection.execute("PRAGMA foreign_keys=ON"),
+    )
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                insert(executions),
+                [
+                    {
+                        "id": "execution-1",
+                        "request": "{}",
+                        "created_at": "2026-12-25T12:00:00+00:00",
+                        "status": "pending",
+                    },
+                    {
+                        "id": "execution-2",
+                        "request": "{}",
+                        "created_at": "2026-12-25T12:00:00+00:00",
+                        "status": "pending",
+                    },
+                ],
+            )
+            connection.execute(
+                insert(execution_attempts),
+                [
+                    {
+                        "id": "attempt-1",
+                        "execution_id": "execution-1",
+                        "attempt_number": 1,
+                        "status": "pending",
+                        "created_at": "2026-12-25T12:00:00+00:00",
+                    },
+                    {
+                        "id": "attempt-2",
+                        "execution_id": "execution-2",
+                        "attempt_number": 1,
+                        "status": "pending",
+                        "created_at": "2026-12-25T12:00:00+00:00",
+                    },
+                ],
+            )
+
+        # Apply the new ownership constraints to existing data.
+        command.upgrade(config, "head")
+
+        with engine.begin() as connection:
+            # A valid current-attempt reference remains accepted.
+            connection.execute(
+                update(executions)
+                .where(executions.c.id == "execution-1")
+                .values(current_attempt_id="attempt-1")
+            )
+
+        # Cross-execution current-attempt references must be rejected.
+        with engine.begin() as connection:
+            try:
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        update(executions)
+                        .where(executions.c.id == "execution-1")
+                        .values(current_attempt_id="attempt-2")
+                    )
+            finally:
+                # Restore the valid value if the constraint was absent.
+                connection.execute(
+                    update(executions)
+                    .where(executions.c.id == "execution-1")
+                    .values(current_attempt_id="attempt-1")
+                )
+
+        # Downgrade should remove both new constraints.
+        command.downgrade(config, "b89b22c1d428")
+
+        with engine.begin() as connection:
+            # The previously invalid cross-execution reference is now allowed.
+            connection.execute(
+                update(executions)
+                .where(executions.c.id == "execution-1")
+                .values(current_attempt_id="attempt-2")
+            )
+
+        inspector = inspect(engine)
+        execution_foreign_keys = inspector.get_foreign_keys("executions")
+        attempt_foreign_keys = inspector.get_foreign_keys("execution_attempts")
+
+        assert not any(
+            foreign_key["name"] == "fk_execution_current_attempt"
+            for foreign_key in execution_foreign_keys
+        )
+        assert not any(
+            foreign_key["name"] == "fk_execution_attempt_recovered_from"
+            for foreign_key in attempt_foreign_keys
+        )
     finally:
         engine.dispose()

@@ -291,3 +291,135 @@ def test_event_cannot_reference_attempt_from_another_execution(database):
                     payload="{}",
                 )
             )
+
+
+def test_execution_current_attempt_must_belong_to_same_execution(database):
+    """An execution cannot reference another execution's attempt."""
+    with database.engine.begin() as connection:
+        for execution_id in ("execution-1", "execution-2"):
+            connection.execute(
+                executions.insert().values(
+                    id=execution_id,
+                    request="{}",
+                    created_at="2026-12-25T12:00:00+00:00",
+                    status="pending",
+                )
+            )
+
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-2",
+                execution_id="execution-2",
+                attempt_number=1,
+                status="pending",
+                created_at="2026-12-25T12:00:00+00:00",
+            )
+        )
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                executions.update()
+                .where(executions.c.id == "execution-1")
+                .values(current_attempt_id="attempt-2")
+            )
+
+
+def test_execution_current_attempt_must_exist(database):
+    """An execution cannot reference a nonexistent attempt."""
+    with database.engine.begin() as connection:
+        connection.execute(
+            executions.insert().values(
+                id="execution-1",
+                request="{}",
+                created_at="2026-12-25T12:00:00+00:00",
+                status="pending",
+            )
+        )
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                executions.update()
+                .where(executions.c.id == "execution-1")
+                .values(current_attempt_id="missing-attempt")
+            )
+
+
+def test_recovery_reference_must_belong_to_same_execution(database):
+    """An attempt cannot recover from another execution's attempt."""
+    with database.engine.begin() as connection:
+        for execution_id in ("execution-1", "execution-2"):
+            connection.execute(
+                executions.insert().values(
+                    id=execution_id,
+                    request="{}",
+                    created_at="2026-12-25T12:00:00+00:00",
+                    status="pending",
+                )
+            )
+
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-1",
+                execution_id="execution-1",
+                attempt_number=1,
+                status="interrupted",
+                created_at="2026-12-25T12:00:00+00:00",
+                finished_at="2026-12-25T12:01:00+00:00",
+            )
+        )
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-2",
+                execution_id="execution-2",
+                attempt_number=1,
+                status="interrupted",
+                created_at="2026-12-25T12:00:00+00:00",
+                finished_at="2026-12-25T12:01:00+00:00",
+            )
+        )
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                execution_attempts.insert().values(
+                    id="attempt-3",
+                    execution_id="execution-1",
+                    attempt_number=2,
+                    status="pending",
+                    created_at="2026-12-25T12:02:00+00:00",
+                    recovered_from_attempt_id="attempt-2",
+                )
+            )
+
+
+def test_recovery_reference_accepts_attempt_from_same_execution(database):
+    """A recovery attempt can reference an earlier attempt in its execution."""
+    with database.engine.begin() as connection:
+        connection.execute(
+            executions.insert().values(
+                id="execution-1",
+                request="{}",
+                created_at="2026-12-25T12:00:00+00:00",
+                status="pending",
+            )
+        )
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-1",
+                execution_id="execution-1",
+                attempt_number=1,
+                status="interrupted",
+                created_at="2026-12-25T12:00:00+00:00",
+                finished_at="2026-12-25T12:01:00+00:00",
+            )
+        )
+
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-2",
+                execution_id="execution-1",
+                attempt_number=2,
+                status="pending",
+                created_at="2026-12-25T12:02:00+00:00",
+                recovered_from_attempt_id="attempt-1",
+            )
+        )
