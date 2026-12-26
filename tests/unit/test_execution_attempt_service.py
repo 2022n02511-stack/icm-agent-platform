@@ -58,7 +58,10 @@ def test_starts_pending_attempt(service: ExecutionAttemptService) -> None:
 def test_rejects_starting_non_pending_attempt(
     service: ExecutionAttemptService,
 ) -> None:
-    attempt = make_attempt(status=AttemptStatus.RUNNING)
+    attempt = make_attempt(
+        status=AttemptStatus.RUNNING,
+        started_at=NOW + timedelta(seconds=1),
+    )
 
     with pytest.raises(ValueError, match="PENDING"):
         service.start(attempt, started_at=NOW + timedelta(seconds=1))
@@ -129,7 +132,11 @@ def test_rejects_non_terminal_finish_status(
 def test_rejects_recovery_of_non_interrupted_attempt(
     service: ExecutionAttemptService,
 ) -> None:
-    attempt = make_attempt(status=AttemptStatus.FAILED)
+    attempt = make_attempt(
+        status=AttemptStatus.FAILED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
 
     with pytest.raises(ValueError, match="INTERRUPTED"):
         service.recover(
@@ -193,7 +200,11 @@ def test_rejects_recovery_when_previous_attempt_is_not_latest(
 def test_rejects_duplicate_attempt_id_during_recovery(
     service: ExecutionAttemptService,
 ) -> None:
-    interrupted = make_attempt(status=AttemptStatus.INTERRUPTED)
+    interrupted = make_attempt(
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
 
     with pytest.raises(ValueError, match="unique"):
         service.recover(
@@ -207,12 +218,18 @@ def test_rejects_duplicate_attempt_id_during_recovery(
 def test_rejects_attempts_from_different_executions(
     service: ExecutionAttemptService,
 ) -> None:
-    first = make_attempt(status=AttemptStatus.INTERRUPTED)
+    first = make_attempt(
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
     second = make_attempt(
         id="attempt-2",
         execution_id="execution-2",
         attempt_number=2,
         status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
     )
 
     with pytest.raises(ValueError, match="execution"):
@@ -253,11 +270,17 @@ def test_rejects_finish_timestamp_before_start(
 def test_rejects_duplicate_attempt_numbers(
     service: ExecutionAttemptService,
 ) -> None:
-    first = make_attempt(status=AttemptStatus.INTERRUPTED)
+    first = make_attempt(
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
     second = make_attempt(
         id="attempt-2",
         attempt_number=1,
         status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
     )
 
     with pytest.raises(ValueError, match="Attempt numbers must be unique"):
@@ -272,7 +295,11 @@ def test_rejects_duplicate_attempt_numbers(
 def test_rejects_broken_recovery_chain(
     service: ExecutionAttemptService,
 ) -> None:
-    first = make_attempt(status=AttemptStatus.INTERRUPTED)
+    first = make_attempt(
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
     second = make_attempt(
         id="attempt-2",
         attempt_number=2,
@@ -329,3 +356,47 @@ def test_recovery_preserves_previous_attempt(
     )
 
     assert interrupted.model_dump() == original_dump
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"started_at": NOW + timedelta(seconds=1)},
+        {"finished_at": NOW + timedelta(seconds=1)},
+    ],
+)
+def test_rejects_pending_attempt_with_lifecycle_timestamps(
+    overrides: dict[str, datetime],
+) -> None:
+    with pytest.raises(ValueError, match="Pending attempt"):
+        make_attempt(**overrides)
+
+
+def test_rejects_running_attempt_without_start_timestamp() -> None:
+    with pytest.raises(ValueError, match="start timestamp"):
+        make_attempt(status=AttemptStatus.RUNNING)
+
+
+def test_rejects_running_attempt_with_finish_timestamp() -> None:
+    with pytest.raises(ValueError, match="finish timestamp"):
+        make_attempt(
+            status=AttemptStatus.RUNNING,
+            started_at=NOW + timedelta(seconds=1),
+            finished_at=NOW + timedelta(seconds=2),
+        )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        AttemptStatus.SUCCEEDED,
+        AttemptStatus.FAILED,
+        AttemptStatus.CANCELLED,
+        AttemptStatus.INTERRUPTED,
+    ],
+)
+def test_rejects_terminal_attempt_without_timestamps(
+    status: AttemptStatus,
+) -> None:
+    with pytest.raises(ValueError, match="start and finish timestamps"):
+        make_attempt(status=status)

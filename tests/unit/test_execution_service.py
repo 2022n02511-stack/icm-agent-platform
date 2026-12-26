@@ -49,6 +49,19 @@ def make_attempt(**overrides: object) -> ExecutionAttempt:
         "created_at": CREATED_AT,
     }
     values.update(overrides)
+
+    status = values["status"]
+    if status == AttemptStatus.RUNNING:
+        values.setdefault("started_at", CREATED_AT)
+    elif status in {
+        AttemptStatus.SUCCEEDED,
+        AttemptStatus.FAILED,
+        AttemptStatus.CANCELLED,
+        AttemptStatus.INTERRUPTED,
+    }:
+        values.setdefault("started_at", CREATED_AT)
+        values.setdefault("finished_at", CREATED_AT)
+
     return ExecutionAttempt.model_validate(values)
 
 

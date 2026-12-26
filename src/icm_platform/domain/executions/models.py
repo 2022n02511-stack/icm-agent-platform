@@ -168,7 +168,23 @@ class ExecutionAttempt(BaseModel):
 
     @model_validator(mode="after")
     def validate_timestamps(self) -> Self:
-        """Ensure attempt timestamps follow chronological order."""
+        """Ensure attempt timestamps match its lifecycle status."""
+        if self.status == AttemptStatus.PENDING:
+            if self.started_at is not None or self.finished_at is not None:
+                raise ValueError("Pending attempt cannot have lifecycle timestamps.")
+
+        elif self.status == AttemptStatus.RUNNING:
+            if self.started_at is None:
+                raise ValueError("Running attempt must have a start timestamp.")
+            if self.finished_at is not None:
+                raise ValueError("Running attempt cannot have a finish timestamp.")
+
+        else:
+            if self.started_at is None or self.finished_at is None:
+                raise ValueError(
+                    "Terminal attempt must have start and finish timestamps."
+                )
+
         if self.started_at is not None and self.started_at < self.created_at:
             raise ValueError("Attempt cannot start before it was created.")
 

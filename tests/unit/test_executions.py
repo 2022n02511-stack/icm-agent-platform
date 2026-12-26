@@ -227,6 +227,7 @@ def test_execution_request_accepts_non_dict_mapping() -> None:
 def test_execution_attempt_rejects_start_before_creation() -> None:
     with pytest.raises(ValidationError, match="before it was created"):
         make_attempt(
+            status=AttemptStatus.RUNNING,
             started_at=datetime(2026, 12, 24, tzinfo=UTC),
         )
 
@@ -234,6 +235,8 @@ def test_execution_attempt_rejects_start_before_creation() -> None:
 def test_execution_attempt_rejects_finish_before_creation() -> None:
     with pytest.raises(ValidationError, match="before it was created"):
         make_attempt(
+            status=AttemptStatus.SUCCEEDED,
+            started_at=datetime(2026, 12, 23, tzinfo=UTC),
             finished_at=datetime(2026, 12, 24, tzinfo=UTC),
         )
 
@@ -241,6 +244,7 @@ def test_execution_attempt_rejects_finish_before_creation() -> None:
 def test_execution_attempt_rejects_finish_before_start() -> None:
     with pytest.raises(ValidationError, match="before it was started"):
         make_attempt(
+            status=AttemptStatus.SUCCEEDED,
             started_at=datetime(2026, 12, 26, tzinfo=UTC),
             finished_at=datetime(2026, 12, 25, tzinfo=UTC),
         )
