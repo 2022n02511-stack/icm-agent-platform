@@ -9,6 +9,9 @@ from icm_platform.application.artifact_storage import (
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService as ExecutionLifecycleApplicationService,
 )
+from icm_platform.application.execution_preparation import (
+    ExecutionPreparationApplicationService,
+)
 from icm_platform.application.model_config_registration import (
     ModelConfigRegistrationApplicationService,
 )
@@ -30,4 +33,5 @@ __all__ = [
     "ArtifactStorageApplicationService",
     "RuntimeRegistrationApplicationService",
     "ModelConfigRegistrationApplicationService",
+    "ExecutionPreparationApplicationService",
 ]
