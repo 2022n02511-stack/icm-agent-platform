@@ -24,6 +24,9 @@ from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories.executions import (
     SQLiteExecutionRepository,
 )
+from icm_platform.infrastructure.persistence.tables.executions import (
+    execution_attempts,
+)
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
 
@@ -96,6 +99,19 @@ def test_save_updates_existing_execution(database, repository, execution):
 
     with SQLiteUnitOfWork(database)():
         repository.save(execution)
+
+    with database.engine.begin() as connection:
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-1",
+                execution_id=execution.id,
+                attempt_number=1,
+                status="pending",
+                created_at=execution.created_at.isoformat(),
+            )
+        )
+
+    with SQLiteUnitOfWork(database)():
         repository.save(updated)
 
     with SQLiteUnitOfWork(database)():

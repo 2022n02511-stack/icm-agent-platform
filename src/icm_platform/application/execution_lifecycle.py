@@ -159,8 +159,8 @@ class ExecutionLifecycleApplicationService:
             updated_execution, attempt = self._coordinator.attach_initial_attempt(
                 execution, attempt_id, created_at
             )
-            self._executions.save(updated_execution)
             self._attempts.save(attempt)
+            self._executions.save(updated_execution)
             return updated_execution, attempt
 
     def _start_attempt(
@@ -187,8 +187,8 @@ class ExecutionLifecycleApplicationService:
         )
         event = self._build_event(updated_attempt, draft)
 
-        self._executions.save(updated_execution)
         self._attempts.save(updated_attempt)
+        self._executions.save(updated_execution)
         self._events.save(event)
 
         return updated_execution, updated_attempt
@@ -270,10 +270,10 @@ class ExecutionLifecycleApplicationService:
                 created_at,
             )
 
-            self._executions.save(updated_execution)
             self._attempts.save(recovered_attempt)
-
+            self._executions.save(updated_execution)
             updated_attempts = [*attempts, recovered_attempt]
+
             self._validate_event_history(execution_id, updated_attempts)
 
             return updated_execution, recovered_attempt

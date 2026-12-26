@@ -3,6 +3,7 @@
 from sqlalchemy import (
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     String,
     Table,
@@ -20,6 +21,11 @@ executions = Table(
     Column("created_at", String(40), nullable=False),
     Column("status", String(32), nullable=False),
     Column("current_attempt_id", String(255), nullable=True),
+    ForeignKeyConstraint(
+        ["id", "current_attempt_id"],
+        ["execution_attempts.execution_id", "execution_attempts.id"],
+        name="fk_execution_current_attempt",
+    ),
 )
 
 execution_attempts = Table(
@@ -47,5 +53,10 @@ execution_attempts = Table(
         "execution_id",
         "id",
         name="uq_execution_attempt_execution_id_id",
+    ),
+    ForeignKeyConstraint(
+        ["execution_id", "recovered_from_attempt_id"],
+        ["execution_attempts.execution_id", "execution_attempts.id"],
+        name="fk_execution_attempt_recovered_from",
     ),
 )
