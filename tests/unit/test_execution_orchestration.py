@@ -204,8 +204,12 @@ class FakeRuntimeExecution:
 
 
 class FakeWorkspaceDestinations:
-    def destination_for(self, execution_id: ExecutionId) -> Path:
-        return Path("/tmp/icm-executions") / str(execution_id)
+    def destination_for(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+    ) -> Path:
+        return Path("/tmp/icm-executions") / str(execution_id) / str(attempt_id)
 
 
 @pytest.fixture
@@ -242,7 +246,7 @@ def test_successful_execution_persists_activity_and_terminal_outcome(
 
     assert preparation.calls == 1
     assert workspace.calls == 1
-    assert workspace.destination == Path("/tmp/icm-executions/execution-1")
+    assert workspace.destination == Path("/tmp/icm-executions/execution-1/attempt-1")
     assert lifecycle.runtime_events == [activity]
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.calls == ["create", "attach", "start", "record", "finish"]

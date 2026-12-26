@@ -40,9 +40,13 @@ from icm_platform.domain.primitives import (
 
 
 class ExecutionWorkspaceDestinationProvider(Protocol):
-    """Allocate a unique destination for an execution workspace."""
+    """Allocate a unique destination for an execution attempt."""
 
-    def destination_for(self, execution_id: ExecutionId) -> Path: ...
+    def destination_for(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+    ) -> Path: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +98,10 @@ class ExecutionOrchestrationApplicationService:
         workspace = self._workspace_preparation.prepare(
             resolved_context,
             stage_path=request.stage_path,
-            destination=self._workspace_destinations.destination_for(execution_id),
+            destination=self._workspace_destinations.destination_for(
+                execution_id,
+                attempt_id,
+            ),
         )
 
         self._lifecycle.create(
