@@ -204,37 +204,40 @@ class ExecutionOrchestrationApplicationService:
         contract_violation = False
         cleanup_exception_type = None
 
-        runtime_stream = self._runtime_execution.execute(invocation).__aiter__()
+        runtime_stream = self._runtime_execution.execute(invocation)
 
-        while True:
-            try:
-                runtime_event = await anext(runtime_stream)
-            except StopAsyncIteration:
-                break
-            except RuntimeCleanupError as exc:
-                cleanup_exception_type = exc.exception_type
-                break
-            except asyncio.CancelledError:
-                cancelled = True
-                break
-            except Exception as exc:
-                stream_error = exc
-                break
+        try:
+            while True:
+                try:
+                    runtime_event = await anext(runtime_stream)
+                except StopAsyncIteration:
+                    break
+                except RuntimeCleanupError as exc:
+                    cleanup_exception_type = exc.exception_type
+                    break
+                except asyncio.CancelledError:
+                    cancelled = True
+                    break
+                except Exception as exc:
+                    stream_error = exc
+                    break
 
-            if terminal_event is not None:
-                contract_violation = True
-                continue
+                if terminal_event is not None:
+                    contract_violation = True
+                    continue
 
-            if runtime_event.event_type in self._terminal_event_types():
-                terminal_event = runtime_event
-                continue
+                if runtime_event.event_type in self._terminal_event_types():
+                    terminal_event = runtime_event
+                    continue
 
-            self._lifecycle.record_runtime_event(
-                execution_id,
-                attempt_id,
-                self._event_id_factory(),
-                runtime_event,
-            )
+                self._lifecycle.record_runtime_event(
+                    execution_id,
+                    attempt_id,
+                    self._event_id_factory(),
+                    runtime_event,
+                )
+        finally:
+            await runtime_stream.aclose()
 
         if cancelled and terminal_event is None:
             status = AttemptStatus.CANCELLED

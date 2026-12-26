@@ -1,7 +1,6 @@
 """Tests for end-to-end execution orchestration."""
 
 import asyncio
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -250,6 +249,30 @@ class FakeLifecycle:
         return self.execution, self.attempt
 
 
+class FakeRuntimeStream:
+    def __init__(self, events, error=None, cancelled=False):
+        self.events = iter(events)
+        self.error = error
+        self.cancelled = cancelled
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self.events)
+        except StopIteration as err:
+            if self.error is not None:
+                raise self.error from err
+            if self.cancelled:
+                raise asyncio.CancelledError from err
+            raise StopAsyncIteration from err
+
+    async def aclose(self):
+        self.closed = True
+
+
 class FakeRuntimeExecution:
     def __init__(
         self,
@@ -261,20 +284,19 @@ class FakeRuntimeExecution:
         self.error = error
         self.invocations: list[RuntimeInvocation] = []
         self.cancelled = False
+        self.stream: FakeRuntimeStream | None = None
 
-    async def execute(
+    def execute(
         self,
         invocation: RuntimeInvocation,
-    ) -> AsyncIterator[RuntimeEvent]:
+    ) -> FakeRuntimeStream:
         self.invocations.append(invocation)
-
-        for event in self.events:
-            yield event
-
-        if self.error is not None:
-            raise self.error
-        if self.cancelled:
-            raise asyncio.CancelledError
+        self.stream = FakeRuntimeStream(
+            self.events,
+            error=self.error,
+            cancelled=self.cancelled,
+        )
+        return self.stream
 
 
 class FakeWorkspaceDestinations:
@@ -326,6 +348,8 @@ def test_successful_execution_persists_activity_and_terminal_outcome(
     assert lifecycle.calls == ["create", "attach", "start", "record", "finish"]
     assert result.attempt.status == AttemptStatus.SUCCEEDED
     assert result.execution.status == ExecutionStatus.SUCCEEDED
+    assert runtime.stream is not None
+    assert runtime.stream.closed
 
 
 def test_runtime_failure_terminal_event_is_preserved(application) -> None:
@@ -406,6 +430,7 @@ def test_persistence_failure_propagates_without_finishing_execution(
 
     assert lifecycle.finish_status is None
     assert "finish" not in lifecycle.calls
+    assert runtime.stream.closed
 
 
 def test_cancellation_before_terminal_event_finishes_as_cancelled(

@@ -22,6 +22,15 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
 
     try:
         inspector = inspect(engine)
+        event_foreign_keys = inspector.get_foreign_keys("execution_events")
+
+        assert any(
+            foreign_key["constrained_columns"] == ["execution_id", "attempt_id"]
+            and foreign_key["referred_table"] == "execution_attempts"
+            and foreign_key["referred_columns"] == ["execution_id", "id"]
+            for foreign_key in event_foreign_keys
+        )
+
         tables = set(inspector.get_table_names())
 
         assert {
@@ -48,7 +57,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "3c8f2a91d6b4"
+        assert revision == "b89b22c1d428"
     finally:
         engine.dispose()
 

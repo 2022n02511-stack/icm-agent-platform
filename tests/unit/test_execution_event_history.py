@@ -6,7 +6,7 @@ import pytest
 
 from icm_platform.domain.event_services import ExecutionEventService
 from icm_platform.domain.events import ExecutionEvent, ExecutionEventType
-from icm_platform.domain.executions import ExecutionAttempt
+from icm_platform.domain.executions import AttemptStatus, ExecutionAttempt
 
 EVENT_TIMESTAMP = datetime(2026, 12, 25, tzinfo=UTC)
 
@@ -44,8 +44,8 @@ def test_validates_empty_history() -> None:
 def test_validates_single_event() -> None:
     service = ExecutionEventService()
     service.validate_history(
-        [make_event()],
-        [make_attempt()],
+        [make_event(event_type=ExecutionEventType.ATTEMPT_STARTED)],
+        [make_attempt(status=AttemptStatus.RUNNING)],
     )
 
 
@@ -53,11 +53,16 @@ def test_validates_contiguous_sequence_numbers() -> None:
     service = ExecutionEventService()
     service.validate_history(
         [
-            make_event(id="event-1", sequence=1),
+            make_event(
+                id="event-1",
+                sequence=1,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
+            ),
             make_event(id="event-2", sequence=2),
             make_event(id="event-3", sequence=3),
+            make_event(id="event-4", sequence=4),
         ],
-        [make_attempt()],
+        [make_attempt(status=AttemptStatus.RUNNING)],
     )
 
 
@@ -66,9 +71,13 @@ def test_validates_events_supplied_out_of_sequence_order() -> None:
     service.validate_history(
         [
             make_event(id="event-2", sequence=2),
-            make_event(id="event-1", sequence=1),
+            make_event(
+                id="event-1",
+                sequence=1,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
+            ),
         ],
-        [make_attempt()],
+        [make_attempt(status=AttemptStatus.RUNNING)],
     )
 
 
@@ -172,15 +181,16 @@ def test_rejects_duplicate_attempt_ids() -> None:
 
 
 @pytest.mark.parametrize(
-    "terminal_type",
+    ("status", "terminal_type"),
     [
-        ExecutionEventType.ATTEMPT_SUCCEEDED,
-        ExecutionEventType.ATTEMPT_FAILED,
-        ExecutionEventType.ATTEMPT_CANCELLED,
-        ExecutionEventType.ATTEMPT_INTERRUPTED,
+        (AttemptStatus.SUCCEEDED, ExecutionEventType.ATTEMPT_SUCCEEDED),
+        (AttemptStatus.FAILED, ExecutionEventType.ATTEMPT_FAILED),
+        (AttemptStatus.CANCELLED, ExecutionEventType.ATTEMPT_CANCELLED),
+        (AttemptStatus.INTERRUPTED, ExecutionEventType.ATTEMPT_INTERRUPTED),
     ],
 )
 def test_accepts_one_terminal_event(
+    status: AttemptStatus,
     terminal_type: ExecutionEventType,
 ) -> None:
     service = ExecutionEventService()
@@ -189,15 +199,20 @@ def test_accepts_one_terminal_event(
             make_event(
                 id="event-1",
                 sequence=1,
-                event_type=ExecutionEventType.OUTPUT,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
             ),
             make_event(
                 id="event-2",
                 sequence=2,
+                event_type=ExecutionEventType.OUTPUT,
+            ),
+            make_event(
+                id="event-3",
+                sequence=3,
                 event_type=terminal_type,
             ),
         ],
-        [make_attempt()],
+        [make_attempt(status=status)],
     )
 
 
@@ -252,21 +267,129 @@ def test_accepts_new_attempt_after_previous_attempt_is_interrupted() -> None:
                 id="event-1",
                 attempt_id="attempt-1",
                 sequence=1,
-                event_type=ExecutionEventType.ATTEMPT_INTERRUPTED,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
             ),
             make_event(
                 id="event-2",
-                attempt_id="attempt-2",
+                attempt_id="attempt-1",
                 sequence=2,
+                event_type=ExecutionEventType.ATTEMPT_INTERRUPTED,
+            ),
+            make_event(
+                id="event-3",
+                attempt_id="attempt-2",
+                sequence=3,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
+            ),
+            make_event(
+                id="event-4",
+                attempt_id="attempt-2",
+                sequence=4,
                 event_type=ExecutionEventType.OUTPUT,
             ),
         ],
         [
-            make_attempt(),
+            make_attempt(status=AttemptStatus.INTERRUPTED),
             make_attempt(
                 id="attempt-2",
                 attempt_number=2,
+                status=AttemptStatus.RUNNING,
+                started_at=EVENT_TIMESTAMP,
                 recovered_from_attempt_id="attempt-1",
             ),
         ],
     )
+
+
+def test_accepts_pending_attempt_without_events() -> None:
+    service = ExecutionEventService()
+
+    service.validate_history(
+        [],
+        [make_attempt(status=AttemptStatus.PENDING)],
+    )
+
+
+def test_rejects_running_attempt_without_started_event() -> None:
+    service = ExecutionEventService()
+
+    with pytest.raises(ValueError, match="started"):
+        service.validate_history(
+            [
+                make_event(event_type=ExecutionEventType.OUTPUT),
+            ],
+            [make_attempt(status=AttemptStatus.RUNNING)],
+        )
+
+
+def test_accepts_running_attempt_with_started_event_and_activity() -> None:
+    service = ExecutionEventService()
+
+    service.validate_history(
+        [
+            make_event(
+                id="event-1",
+                sequence=1,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
+            ),
+            make_event(
+                id="event-2",
+                sequence=2,
+                event_type=ExecutionEventType.OUTPUT,
+            ),
+        ],
+        [make_attempt(status=AttemptStatus.RUNNING)],
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "terminal_type"),
+    [
+        (AttemptStatus.SUCCEEDED, ExecutionEventType.ATTEMPT_SUCCEEDED),
+        (AttemptStatus.FAILED, ExecutionEventType.ATTEMPT_FAILED),
+        (AttemptStatus.CANCELLED, ExecutionEventType.ATTEMPT_CANCELLED),
+        (AttemptStatus.INTERRUPTED, ExecutionEventType.ATTEMPT_INTERRUPTED),
+    ],
+)
+def test_accepts_matching_terminal_event(
+    status: AttemptStatus,
+    terminal_type: ExecutionEventType,
+) -> None:
+    service = ExecutionEventService()
+
+    service.validate_history(
+        [
+            make_event(
+                id="event-1",
+                sequence=1,
+                event_type=ExecutionEventType.ATTEMPT_STARTED,
+            ),
+            make_event(
+                id="event-2",
+                sequence=2,
+                event_type=terminal_type,
+            ),
+        ],
+        [make_attempt(status=status)],
+    )
+
+
+def test_rejects_terminal_event_that_does_not_match_attempt_status() -> None:
+    service = ExecutionEventService()
+
+    with pytest.raises(ValueError, match="status"):
+        service.validate_history(
+            [
+                make_event(
+                    id="event-1",
+                    sequence=1,
+                    event_type=ExecutionEventType.ATTEMPT_STARTED,
+                ),
+                make_event(
+                    id="event-2",
+                    sequence=2,
+                    event_type=ExecutionEventType.ATTEMPT_SUCCEEDED,
+                ),
+            ],
+            [make_attempt(status=AttemptStatus.FAILED)],
+        )

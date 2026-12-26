@@ -7,7 +7,7 @@ from icm_platform.domain.events import (
     ExecutionEventDraft,
     ExecutionEventType,
 )
-from icm_platform.domain.executions import ExecutionAttempt
+from icm_platform.domain.executions import AttemptStatus, ExecutionAttempt
 
 _TERMINAL_EVENT_TYPES = frozenset(
     {
@@ -103,6 +103,9 @@ class ExecutionEventService:
         if len(execution_ids) > 1:
             raise ValueError("Attempts belong to different executions.")
 
+        events_by_attempt: dict[str, list[ExecutionEvent]] = {
+            attempt_id: [] for attempt_id in attempt_by_id
+        }
         event_ids: set[str] = set()
         sequence_numbers: set[int] = set()
         terminal_attempts: set[str] = set()
@@ -128,11 +131,13 @@ class ExecutionEventService:
             if event.execution_id != event_attempt.execution_id:
                 raise ValueError("Event execution does not match its attempt.")
 
-            if attempt.execution_id not in execution_ids:
+            if event.execution_id not in execution_ids:
                 raise ValueError("Event belongs to an unknown execution.")
 
             if event.attempt_id in terminal_attempts:
                 raise ValueError("Event appears after its attempt's terminal event.")
+
+            events_by_attempt[event.attempt_id].append(event)
 
             if event.event_type in _TERMINAL_EVENT_TYPES:
                 terminal_attempts.add(event.attempt_id)
@@ -141,3 +146,59 @@ class ExecutionEventService:
 
         if sequence_numbers != expected_sequences:
             raise ValueError("Event sequence numbers must be contiguous from 1.")
+
+        terminal_event_by_status = {
+            AttemptStatus.SUCCEEDED: ExecutionEventType.ATTEMPT_SUCCEEDED,
+            AttemptStatus.FAILED: ExecutionEventType.ATTEMPT_FAILED,
+            AttemptStatus.CANCELLED: ExecutionEventType.ATTEMPT_CANCELLED,
+            AttemptStatus.INTERRUPTED: ExecutionEventType.ATTEMPT_INTERRUPTED,
+        }
+
+        for attempt_id, attempt_events in events_by_attempt.items():
+            attempt = attempt_by_id[attempt_id]
+            start_events = [
+                event
+                for event in attempt_events
+                if event.event_type == ExecutionEventType.ATTEMPT_STARTED
+            ]
+            terminal_events = [
+                event
+                for event in attempt_events
+                if event.event_type in _TERMINAL_EVENT_TYPES
+            ]
+
+            if attempt.status == AttemptStatus.PENDING:
+                if attempt_events:
+                    raise ValueError("Pending attempt cannot have execution events.")
+                continue
+
+            if len(start_events) != 1:
+                raise ValueError("Attempt must have exactly one started event.")
+
+            if attempt.status == AttemptStatus.RUNNING:
+                if terminal_events:
+                    raise ValueError("Running attempt cannot have a terminal event.")
+                continue
+
+            expected_terminal = terminal_event_by_status.get(attempt.status)
+
+            if expected_terminal is None:
+                raise ValueError("Attempt has an unsupported lifecycle status.")
+
+            if len(terminal_events) != 1:
+                raise ValueError(
+                    "Terminal attempt must have exactly one terminal event."
+                )
+
+            if terminal_events[0].event_type != expected_terminal:
+                raise ValueError("Terminal event does not match attempt status.")
+
+            if start_events[0].sequence >= terminal_events[0].sequence:
+                raise ValueError("Started event must precede the terminal event.")
+
+            if any(
+                event.sequence <= start_events[0].sequence
+                for event in attempt_events
+                if event.event_type != ExecutionEventType.ATTEMPT_STARTED
+            ):
+                raise ValueError("Activity events must follow the started event.")

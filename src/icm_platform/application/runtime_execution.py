@@ -1,6 +1,6 @@
 """Coordinate runtime validation, execution, and resource cleanup."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from icm_platform.application.runtime_adapter import (
     RuntimeAdapter,
@@ -26,7 +26,7 @@ class RuntimeExecutionApplicationService:
     async def execute(
         self,
         invocation: RuntimeInvocation,
-    ) -> AsyncIterator[RuntimeEvent]:
+    ) -> AsyncGenerator[RuntimeEvent, None]:
         """Validate, prepare, execute, and always clean up the runtime."""
         validation = await self._adapter.validate(invocation)
 

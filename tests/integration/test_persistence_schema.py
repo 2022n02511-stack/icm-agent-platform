@@ -254,3 +254,40 @@ def test_task_revision_number_is_unique_per_task(database):
             connection.execute(
                 task_revisions.insert().values(id="revision-2", **values)
             )
+
+
+def test_event_cannot_reference_attempt_from_another_execution(database):
+    """An event's attempt must belong to the same execution as the event."""
+    with database.engine.begin() as connection:
+        for execution_id in ("execution-1", "execution-2"):
+            connection.execute(
+                executions.insert().values(
+                    id=execution_id,
+                    request="{}",
+                    created_at="2026-12-25T12:00:00+00:00",
+                    status="pending",
+                )
+            )
+
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-2",
+                execution_id="execution-2",
+                attempt_number=1,
+                status="pending",
+                created_at="2026-12-25T12:00:00+00:00",
+            )
+        )
+
+        with pytest.raises(IntegrityError):
+            connection.execute(
+                execution_events.insert().values(
+                    id="event-cross-execution",
+                    execution_id="execution-1",
+                    attempt_id="attempt-2",
+                    sequence=1,
+                    event_type="attempt_started",
+                    timestamp="2026-12-25T12:00:00+00:00",
+                    payload="{}",
+                )
+            )
