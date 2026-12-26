@@ -265,6 +265,76 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     assert persisted_events[1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
 
 
+def test_recovery_rolls_back_new_attempt_when_execution_persistence_fails(
+    database,
+    repositories,
+    service,
+    execution_request,
+    monkeypatch,
+):
+    """A failed execution update rolls back the newly inserted attempt."""
+    execution_id = ExecutionId("execution-recovery-save-rollback")
+    first_attempt_id = ExecutionAttemptId("attempt-save-rollback-first")
+    recovered_attempt_id = ExecutionAttemptId("attempt-save-rollback-recovered")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        first_attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-save-rollback-started"),
+        base_time + timedelta(seconds=2),
+    )
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-save-rollback-interrupted"),
+        base_time + timedelta(seconds=3),
+    )
+
+    execution_repository, attempt_repository, event_repository = repositories
+    original_save = execution_repository.save
+
+    def fail_on_recovery_update(execution):
+        if execution.current_attempt_id == recovered_attempt_id:
+            raise RuntimeError("Simulated execution persistence failure.")
+        original_save(execution)
+
+    monkeypatch.setattr(execution_repository, "save", fail_on_recovery_update)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated execution persistence failure",
+    ):
+        service.recover(
+            execution_id,
+            first_attempt_id,
+            recovered_attempt_id,
+            base_time + timedelta(seconds=4),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.status == ExecutionStatus.INTERRUPTED
+    assert persisted_execution.current_attempt_id == first_attempt_id
+
+    assert len(persisted_attempts) == 1
+    assert persisted_attempts[0].id == first_attempt_id
+    assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
+
+    assert len(persisted_events) == 2
+    assert [event.sequence for event in persisted_events] == [1, 2]
+    assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
+
+
 def test_recovery_and_start_persist_atomically(
     database,
     repositories,
