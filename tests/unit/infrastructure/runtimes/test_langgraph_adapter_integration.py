@@ -46,11 +46,12 @@ from icm_platform.infrastructure.runtimes.langgraph.provider_registry import (
 
 
 class FakeModel:
-    """Return a deterministic response while recording prompts."""
+    """Record model prompts and return a predictable response."""
 
     def __init__(self) -> None:
         self.system_prompt: str | None = None
         self.user_prompt: str | None = None
+        self.close_calls = 0
 
     async def generate(
         self,
@@ -61,6 +62,9 @@ class FakeModel:
         self.system_prompt = system_prompt
         self.user_prompt = user_prompt
         return "Integration completed."
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
 
 
 class FakeModelResolver:
@@ -178,6 +182,12 @@ def test_adapter_executes_real_langgraph_workflow(tmp_path: Path) -> None:
 
         await adapter.cleanup(prepared)
 
+        assert model.close_calls == 1
+
+        await adapter.cleanup(prepared)
+
+        assert model.close_calls == 1
+
     asyncio.run(run_test())
 
 
@@ -274,7 +284,39 @@ def test_adapter_executes_real_gemini_model(tmp_path: Path) -> None:
             if prepared is not None:
                 await adapter.cleanup(prepared)
 
-            if gemini_factory.model is not None:
-                await gemini_factory.model.aclose()
+    asyncio.run(run_test())
+
+
+def test_cleanup_closes_model_after_execution_failure(
+    tmp_path: Path,
+) -> None:
+    async def run_test() -> None:
+        class FailingModel(FakeModel):
+            async def generate(
+                self,
+                *,
+                system_prompt: str,
+                user_prompt: str,
+            ) -> str:
+                raise RuntimeError("Simulated model failure.")
+
+        model = FailingModel()
+        resolver = FakeModelResolver(model)
+        adapter = LangGraphRuntimeAdapter(
+            runtime_id=cast(RuntimeId, "runtime-test"),
+            graph_factory=DefaultLangGraphFactory(resolver),
+        )
+
+        invocation = make_invocation(tmp_path)
+        prepared = await adapter.prepare(invocation)
+
+        events = await collect_events(adapter.execute(prepared))
+
+        assert events[-1].event_type == ExecutionEventType.ATTEMPT_FAILED
+        assert model.close_calls == 0
+
+        await adapter.cleanup(prepared)
+
+        assert model.close_calls == 1
 
     asyncio.run(run_test())

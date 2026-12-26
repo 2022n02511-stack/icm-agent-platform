@@ -160,8 +160,11 @@ class LangGraphRuntimeAdapter:
         raise NotImplementedError("LangGraph cancellation is not supported yet.")
 
     async def cleanup(self, prepared: PreparedExecution) -> None:
-        """Release adapter-owned references after execution."""
-        del prepared
+        """Release resources owned by the prepared workflow."""
+        if not isinstance(prepared.handle, _LangGraphHandle):
+            return
+
+        await prepared.handle.graph.aclose()
 
     @staticmethod
     def _output_event(chunk: Mapping[str, object]) -> RuntimeEvent:

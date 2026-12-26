@@ -25,6 +25,7 @@ class FakeModel:
     def __init__(self) -> None:
         self.system_prompt: str | None = None
         self.user_prompt: str | None = None
+        self.close_calls = 0
 
     async def generate(
         self,
@@ -35,6 +36,9 @@ class FakeModel:
         self.system_prompt = system_prompt
         self.user_prompt = user_prompt
         return "Task completed."
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
 
 
 class FakeModelResolver:

@@ -10,6 +10,7 @@ from icm_platform.infrastructure.runtimes.langgraph.context_loader import (
     LangGraphContextLoader,
 )
 from icm_platform.infrastructure.runtimes.langgraph.model import (
+    LangGraphModel,
     LangGraphModelResolver,
 )
 from icm_platform.infrastructure.runtimes.langgraph.state import AgentState
@@ -26,6 +27,10 @@ class LangGraphRunnable(Protocol):
         stream_mode: str,
         version: str,
     ) -> AsyncIterator[Mapping[str, object]]: ...
+
+    async def aclose(self) -> None:
+        """Release resources owned by the workflow."""
+        ...
 
 
 class LangGraphFactory(Protocol):
@@ -50,9 +55,6 @@ class DefaultLangGraphFactory:
         context = self._context_loader.load(invocation.workspace)
 
         instructions = invocation.resolved_context.task_revision.instructions
-        model = self._model_resolver.resolve(
-            invocation.resolved_context.model_config,
-        )
 
         async def run_agent(state: AgentState) -> dict[str, str]:
             """Execute the task using the resolved model."""
@@ -88,19 +90,34 @@ class DefaultLangGraphFactory:
             "response": "",
         }
 
-        return _CompiledLangGraphRunnable(compiled, initial_state)
+        model = self._model_resolver.resolve(
+            invocation.resolved_context.model_config,
+        )
+
+        return _CompiledLangGraphRunnable(compiled, initial_state, model)
 
 
 class _CompiledLangGraphRunnable:
-    """Adapt the compiled graph to the platform's minimal runnable contract."""
+    """Adapt a compiled graph and manage its model lifecycle."""
 
     def __init__(
         self,
         graph: object,
         initial_state: AgentState,
+        model: LangGraphModel,
     ) -> None:
         self._graph = graph
         self._initial_state = initial_state
+        self._model = model
+        self._closed = False
+
+    async def aclose(self) -> None:
+        """Close the model exactly once."""
+        if self._closed:
+            return
+
+        self._closed = True
+        await self._model.aclose()
 
     async def _stream(
         self,

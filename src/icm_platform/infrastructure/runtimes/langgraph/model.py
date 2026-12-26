@@ -17,6 +17,10 @@ class LangGraphModel(Protocol):
         """Generate a text response from system and user prompts."""
         ...
 
+    async def aclose(self) -> None:
+        """Release resources owned by the model implementation."""
+        ...
+
 
 class LangGraphModelResolver(Protocol):
     """Resolve a model implementation from an immutable model snapshot."""
