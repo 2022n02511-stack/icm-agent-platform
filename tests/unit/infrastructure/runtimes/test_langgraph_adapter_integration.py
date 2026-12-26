@@ -1,10 +1,14 @@
 """Integration tests for the LangGraph runtime adapter and workflow factory."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
+
+import pytest
 
 from icm_platform.application.execution_workspace_preparation import (
     PreparedExecutionWorkspace,
@@ -15,18 +19,29 @@ from icm_platform.application.workspace_context import (
 )
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.executions import ExecutionPolicy
+from icm_platform.domain.model_configs import ModelConfigSnapshot
 from icm_platform.domain.primitives import (
     ExecutionId,
     FrozenObject,
+    ProviderId,
     RuntimeId,
     freeze_json,
+    utc_now,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
+from icm_platform.infrastructure.credentials import EnvironmentCredentialResolver
 from icm_platform.infrastructure.runtimes.langgraph.adapter import (
     LangGraphRuntimeAdapter,
 )
+from icm_platform.infrastructure.runtimes.langgraph.gemini import (
+    GeminiLangGraphModel,
+    GeminiLangGraphModelFactory,
+)
 from icm_platform.infrastructure.runtimes.langgraph.graph_factory import (
     DefaultLangGraphFactory,
+)
+from icm_platform.infrastructure.runtimes.langgraph.provider_registry import (
+    ProviderLangGraphModelResolver,
 )
 
 
@@ -162,5 +177,104 @@ def test_adapter_executes_real_langgraph_workflow(tmp_path: Path) -> None:
         assert terminal_event.event_type == ExecutionEventType.ATTEMPT_SUCCEEDED
 
         await adapter.cleanup(prepared)
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.skipif(
+    not os.environ.get("GEMINI_API_KEY"),
+    reason="Set GEMINI_API_KEY to run the live Gemini integration test.",
+)
+def test_adapter_executes_real_gemini_model(tmp_path: Path) -> None:
+    """Exercise the real LangGraph-to-Gemini execution path."""
+
+    class CapturingGeminiFactory:
+        """Capture the created model so its client can be closed."""
+
+        def __init__(self) -> None:
+            self.delegate = GeminiLangGraphModelFactory(EnvironmentCredentialResolver())
+            self.model: GeminiLangGraphModel | None = None
+
+        def create(self, snapshot: ModelConfigSnapshot) -> GeminiLangGraphModel:
+            self.model = self.delegate.create(snapshot)
+            return self.model
+
+    async def run_test() -> None:
+        provider_id = cast(ProviderId, "live-gemini")
+        runtime_id = cast(RuntimeId, "runtime-test")
+
+        snapshot = ModelConfigSnapshot(
+            id="live-gemini-snapshot",
+            provider_id=provider_id,
+            model_name=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            parameters={"temperature": 0.1, "max_tokens": 256},
+            credential_ref="env://GEMINI_API_KEY",
+            base_url=None,
+            created_at=utc_now(),
+        )
+
+        invocation = make_invocation(tmp_path)
+        resolved_context = SimpleNamespace(
+            runtime=invocation.resolved_context.runtime,
+            task_revision=invocation.resolved_context.task_revision,
+            model_config=snapshot,
+        )
+        invocation = replace(
+            invocation,
+            resolved_context=cast(
+                object,
+                resolved_context,
+            ),
+        )
+
+        gemini_factory = CapturingGeminiFactory()
+        resolver = ProviderLangGraphModelResolver({provider_id: gemini_factory})
+        adapter = LangGraphRuntimeAdapter(
+            runtime_id=runtime_id,
+            graph_factory=DefaultLangGraphFactory(resolver),
+        )
+
+        prepared = None
+
+        try:
+            validation = await adapter.validate(invocation)
+            assert validation.valid
+
+            prepared = await adapter.prepare(invocation)
+            events = await collect_events(adapter.execute(prepared))
+
+            output_events = [
+                event
+                for event in events
+                if event.event_type == ExecutionEventType.OUTPUT
+            ]
+            terminal_events = [
+                event
+                for event in events
+                if event.event_type
+                in {
+                    ExecutionEventType.ATTEMPT_SUCCEEDED,
+                    ExecutionEventType.ATTEMPT_FAILED,
+                }
+            ]
+
+            assert output_events
+            assert len(terminal_events) == 1
+
+            terminal = terminal_events[0]
+            assert terminal.event_type == ExecutionEventType.ATTEMPT_SUCCEEDED
+
+            response = output_events[-1].payload["data"]["agent"]["response"]
+            assert isinstance(response, str)
+            assert response.strip()
+
+            assert gemini_factory.model is not None
+
+        finally:
+            if prepared is not None:
+                await adapter.cleanup(prepared)
+
+            if gemini_factory.model is not None:
+                await gemini_factory.model.aclose()
 
     asyncio.run(run_test())
