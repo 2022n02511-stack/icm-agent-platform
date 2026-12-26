@@ -263,3 +263,142 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     assert persisted_attempts[1] == recovered_attempt
     assert [event.sequence for event in persisted_events] == [1, 2]
     assert persisted_events[1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
+
+
+def test_recovery_and_start_persist_atomically(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """Recovery creates and starts the new attempt in one transaction."""
+    execution_id = ExecutionId("execution-atomic-recovery")
+    first_attempt_id = ExecutionAttemptId("attempt-atomic-first")
+    recovered_attempt_id = ExecutionAttemptId("attempt-atomic-recovered")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        first_attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-atomic-started"),
+        base_time + timedelta(seconds=2),
+    )
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-atomic-interrupted"),
+        base_time + timedelta(seconds=3),
+    )
+
+    recovered_execution, recovered_attempt = service.recover_and_start(
+        execution_id,
+        first_attempt_id,
+        recovered_attempt_id,
+        EventId("event-atomic-recovered-started"),
+        base_time + timedelta(seconds=4),
+        base_time + timedelta(seconds=5),
+    )
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution == recovered_execution
+    assert persisted_execution.status == ExecutionStatus.RUNNING
+    assert persisted_execution.current_attempt_id == recovered_attempt_id
+
+    assert recovered_attempt.id == recovered_attempt_id
+    assert recovered_attempt.attempt_number == 2
+    assert recovered_attempt.status == AttemptStatus.RUNNING
+    assert recovered_attempt.recovered_from_attempt_id == first_attempt_id
+
+    assert len(persisted_attempts) == 2
+    assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
+    assert persisted_attempts[1] == recovered_attempt
+
+    assert [event.sequence for event in persisted_events] == [1, 2, 3]
+    assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_STARTED
+    assert persisted_events[-1].attempt_id == recovered_attempt_id
+
+
+def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """A failed start event must roll back the entire recovery transaction."""
+    execution_id = ExecutionId("execution-recovery-rollback")
+    first_attempt_id = ExecutionAttemptId("attempt-rollback-first")
+    recovered_attempt_id = ExecutionAttemptId("attempt-rollback-recovered")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        first_attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-rollback-started"),
+        base_time + timedelta(seconds=2),
+    )
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-rollback-interrupted"),
+        base_time + timedelta(seconds=3),
+    )
+
+    event_repository = repositories[2]
+    original_save = event_repository.save
+
+    def fail_on_started_event(event):
+        if event.event_type == ExecutionEventType.ATTEMPT_STARTED:
+            raise RuntimeError("Simulated started event persistence failure.")
+        original_save(event)
+
+    event_repository.save = fail_on_started_event
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated started event persistence failure",
+    ):
+        service.recover_and_start(
+            execution_id,
+            first_attempt_id,
+            recovered_attempt_id,
+            EventId("event-rollback-recovered-started"),
+            base_time + timedelta(seconds=4),
+            base_time + timedelta(seconds=5),
+        )
+
+    event_repository.save = original_save
+
+    execution_repository, attempt_repository, _ = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.status == ExecutionStatus.INTERRUPTED
+    assert persisted_execution.current_attempt_id == first_attempt_id
+
+    assert len(persisted_attempts) == 1
+    assert persisted_attempts[0].id == first_attempt_id
+    assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
+
+    assert len(persisted_events) == 2
+    assert [event.sequence for event in persisted_events] == [1, 2]
+    assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED

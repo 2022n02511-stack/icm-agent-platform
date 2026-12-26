@@ -144,8 +144,17 @@ class ExecutionOrchestrationApplicationService:
         execution = self._lifecycle.get_execution(execution_id)
         request = execution.request
 
-        resolved_context = self._execution_preparation.prepare(request)
         attempt_id = self._attempt_id_factory()
+        recovery_created_at = self._clock()
+
+        self._lifecycle.validate_recovery(
+            execution_id,
+            interrupted_attempt_id,
+            attempt_id,
+            recovery_created_at,
+        )
+
+        resolved_context = self._execution_preparation.prepare(request)
 
         workspace = self._workspace_preparation.prepare(
             resolved_context,
@@ -156,17 +165,15 @@ class ExecutionOrchestrationApplicationService:
             ),
         )
 
-        self._lifecycle.recover(
+        started_at = self._clock()
+
+        self._lifecycle.recover_and_start(
             execution_id,
             interrupted_attempt_id,
             attempt_id,
-            self._clock(),
-        )
-
-        self._lifecycle.start(
-            execution_id,
             self._event_id_factory(),
-            self._clock(),
+            recovery_created_at,
+            started_at,
         )
 
         invocation = RuntimeInvocation(

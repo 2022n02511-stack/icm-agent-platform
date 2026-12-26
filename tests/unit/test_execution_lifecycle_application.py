@@ -509,3 +509,62 @@ def test_get_execution_returns_persisted_execution(application) -> None:
     assert result == execution
     assert executions.get(execution.id) == execution
     assert unit_of_work.commits == 2
+
+
+def test_recovery_and_start_roll_back_atomically_when_event_save_fails(
+    application,
+) -> None:
+    service, executions, attempts, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(
+        execution.id,
+        EventId("event-started"),
+        STARTED_AT,
+    )
+    service.finish(
+        execution.id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted"),
+        FINISHED_AT,
+    )
+
+    def fail_on_started_event(event) -> None:
+        if event.event_type == ExecutionEventType.ATTEMPT_STARTED:
+            raise RuntimeError("Started event persistence failed.")
+        events.items[event.id] = event
+
+    events.save = fail_on_started_event
+
+    with pytest.raises(RuntimeError, match="Started event persistence failed"):
+        service.recover_and_start(
+            execution.id,
+            ExecutionAttemptId("attempt-1"),
+            ExecutionAttemptId("attempt-2"),
+            EventId("event-recovered-started"),
+            RECOVERED_AT,
+            RECOVERED_AT,
+        )
+
+    persisted_execution = executions.get(execution.id)
+    persisted_attempts = attempts.list_by_execution(execution.id)
+    persisted_events = events.list_by_execution(execution.id)
+
+    assert persisted_execution.status == ExecutionStatus.INTERRUPTED
+    assert persisted_execution.current_attempt_id == ExecutionAttemptId("attempt-1")
+    assert len(persisted_attempts) == 1
+    assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+    ]
+    assert unit_of_work.rollbacks == 1

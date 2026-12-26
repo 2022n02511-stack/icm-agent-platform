@@ -107,6 +107,27 @@ class ExecutionLifecycleApplicationService:
         with self._unit_of_work():
             return self._get_execution(execution_id)
 
+    def validate_recovery(
+        self,
+        execution_id: ExecutionId,
+        interrupted_attempt_id: ExecutionAttemptId,
+        new_attempt_id: ExecutionAttemptId,
+        created_at: datetime,
+    ) -> None:
+        """Validate recovery eligibility without persisting a new attempt."""
+        with self._unit_of_work():
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+            self._validate_event_history(execution_id, attempts)
+
+            self._coordinator.recover(
+                execution,
+                attempts,
+                interrupted_attempt_id,
+                new_attempt_id,
+                created_at,
+            )
+
     def create(
         self,
         execution_id: ExecutionId,
@@ -142,6 +163,36 @@ class ExecutionLifecycleApplicationService:
             self._attempts.save(attempt)
             return updated_execution, attempt
 
+    def _start_attempt(
+        self,
+        execution: Execution,
+        attempts: Sequence[ExecutionAttempt],
+        event_id: EventId,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Start an attempt and persist its lifecycle event."""
+        updated_execution, updated_attempt = self._coordinator.start(
+            execution,
+            attempts,
+            started_at,
+        )
+
+        draft = ExecutionEventDraft(
+            id=event_id,
+            execution_id=updated_execution.id,
+            attempt_id=updated_attempt.id,
+            event_type=ExecutionEventType.ATTEMPT_STARTED,
+            timestamp=started_at,
+            payload=FrozenObject(()),
+        )
+        event = self._build_event(updated_attempt, draft)
+
+        self._executions.save(updated_execution)
+        self._attempts.save(updated_attempt)
+        self._events.save(event)
+
+        return updated_execution, updated_attempt
+
     def start(
         self,
         execution_id: ExecutionId,
@@ -155,25 +206,12 @@ class ExecutionLifecycleApplicationService:
 
             self._validate_event_history(execution_id, attempts)
 
-            updated_execution, updated_attempt = self._coordinator.start(
+            return self._start_attempt(
                 execution,
                 attempts,
+                event_id,
                 started_at,
             )
-
-            draft = ExecutionEventDraft(
-                id=event_id,
-                execution_id=execution_id,
-                attempt_id=updated_attempt.id,
-                event_type=ExecutionEventType.ATTEMPT_STARTED,
-                timestamp=started_at,
-                payload=FrozenObject(()),
-            )
-            event = self._build_event(updated_attempt, draft)
-            self._executions.save(updated_execution)
-            self._attempts.save(updated_attempt)
-            self._events.save(event)
-            return updated_execution, updated_attempt
 
     def finish(
         self,
@@ -239,6 +277,40 @@ class ExecutionLifecycleApplicationService:
             self._validate_event_history(execution_id, updated_attempts)
 
             return updated_execution, recovered_attempt
+
+    def recover_and_start(
+        self,
+        execution_id: ExecutionId,
+        interrupted_attempt_id: ExecutionAttemptId,
+        new_attempt_id: ExecutionAttemptId,
+        started_event_id: EventId,
+        created_at: datetime,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Recover an interrupted execution and start its new attempt atomically."""
+        with self._unit_of_work():
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            recovered_execution, recovered_attempt = self._coordinator.recover(
+                execution,
+                attempts,
+                interrupted_attempt_id,
+                new_attempt_id,
+                created_at,
+            )
+
+            recovered_attempts = [*attempts, recovered_attempt]
+            self._validate_event_history(execution_id, recovered_attempts)
+
+            return self._start_attempt(
+                recovered_execution,
+                recovered_attempts,
+                started_event_id,
+                started_at,
+            )
 
     def _get_execution(self, execution_id: ExecutionId) -> Execution:
         execution = self._executions.get(execution_id)

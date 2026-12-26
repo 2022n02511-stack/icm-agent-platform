@@ -212,6 +212,43 @@ class FakeLifecycle:
         )
         return self.execution, self.attempt
 
+    def validate_recovery(
+        self,
+        execution_id,
+        interrupted_attempt_id,
+        new_attempt_id,
+        created_at,
+    ):
+        self.calls.append("validate_recovery")
+
+    def recover_and_start(
+        self,
+        execution_id,
+        interrupted_attempt_id,
+        new_attempt_id,
+        started_event_id,
+        created_at,
+        started_at,
+    ):
+        self.calls.append("recover_and_start")
+
+        self.execution = self.execution.model_copy(
+            update={
+                "status": ExecutionStatus.RUNNING,
+                "current_attempt_id": new_attempt_id,
+            }
+        )
+        self.attempt = ExecutionAttempt(
+            id=new_attempt_id,
+            execution_id=execution_id,
+            attempt_number=2,
+            status=AttemptStatus.RUNNING,
+            created_at=created_at,
+            started_at=started_at,
+            recovered_from_attempt_id=interrupted_attempt_id,
+        )
+        return self.execution, self.attempt
+
 
 class FakeRuntimeExecution:
     def __init__(
@@ -435,8 +472,8 @@ def test_recovers_interrupted_execution_with_new_attempt_and_workspace(
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.calls == [
         "get_execution",
-        "recover",
-        "start",
+        "validate_recovery",
+        "recover_and_start",
         "record",
         "finish",
     ]
