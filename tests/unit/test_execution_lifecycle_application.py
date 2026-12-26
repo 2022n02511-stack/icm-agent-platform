@@ -493,3 +493,19 @@ def test_preserves_terminal_payload(application) -> None:
     terminal = events.list_by_execution(execution.id)[-1]
     assert terminal.event_type == ExecutionEventType.ATTEMPT_FAILED
     assert terminal.payload == payload
+
+
+def test_get_execution_returns_persisted_execution(application) -> None:
+    service, executions, _, _, unit_of_work = application
+
+    execution = service.create(
+        execution_id=ExecutionId("execution-1"),
+        request=make_request(),
+        created_at=CREATED_AT,
+    )
+
+    result = service.get_execution(execution.id)
+
+    assert result == execution
+    assert executions.get(execution.id) == execution
+    assert unit_of_work.commits == 2

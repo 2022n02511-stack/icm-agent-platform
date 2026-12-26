@@ -102,6 +102,11 @@ class ExecutionLifecycleApplicationService:
         self._coordinator = coordinator or ExecutionLifecycleCoordinator()
         self._event_service = event_service or ExecutionEventService()
 
+    def get_execution(self, execution_id: ExecutionId) -> Execution:
+        """Retrieve an execution by its stable identifier."""
+        with self._unit_of_work():
+            return self._get_execution(execution_id)
+
     def create(
         self,
         execution_id: ExecutionId,
