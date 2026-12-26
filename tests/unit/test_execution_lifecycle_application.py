@@ -8,6 +8,7 @@ import pytest
 
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
+    RuntimeEvent,
 )
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.execution_services import ExecutionAttemptService
@@ -360,3 +361,135 @@ def test_recovers_interrupted_execution_and_persists_new_attempt(
     assert [event.sequence for event in event_history] == [1, 2]
     assert event_history[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
     assert unit_of_work.commits == 5
+
+
+def test_records_runtime_activity_event(application) -> None:
+    service, _, attempts, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    runtime_event = RuntimeEvent(
+        event_type=ExecutionEventType.OUTPUT,
+        timestamp=FINISHED_AT,
+        payload={"content": "Agent output"},
+    )
+
+    event = service.record_runtime_event(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        EventId("event-output"),
+        runtime_event,
+    )
+
+    history = events.list_by_execution(execution.id)
+
+    assert event.sequence == 2
+    assert event.event_type == ExecutionEventType.OUTPUT
+    assert event.payload == runtime_event.payload
+    assert event.timestamp == runtime_event.timestamp
+    assert history[-1] == event
+    assert attempts.list_by_execution(execution.id)[0].status == AttemptStatus.RUNNING
+    assert unit_of_work.commits == 4
+
+
+def test_rejects_runtime_event_from_non_current_attempt(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    service.attach_initial_attempt(
+        execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    with pytest.raises(ValueError, match="current attempt"):
+        service.record_runtime_event(
+            execution.id,
+            ExecutionAttemptId("attempt-other"),
+            EventId("event-output"),
+            RuntimeEvent(
+                event_type=ExecutionEventType.OUTPUT,
+                timestamp=FINISHED_AT,
+                payload={},
+            ),
+        )
+
+    assert len(events.list_by_execution(execution.id)) == 1
+    assert unit_of_work.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_SUCCEEDED,
+        ExecutionEventType.ATTEMPT_FAILED,
+        ExecutionEventType.ATTEMPT_CANCELLED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+    ],
+)
+def test_rejects_runtime_lifecycle_events(application, event_type) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    service.attach_initial_attempt(
+        execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    with pytest.raises(ValueError, match="lifecycle event"):
+        service.record_runtime_event(
+            execution.id,
+            ExecutionAttemptId("attempt-1"),
+            EventId("event-runtime"),
+            RuntimeEvent(
+                event_type=event_type,
+                timestamp=FINISHED_AT,
+                payload={},
+            ),
+        )
+
+    assert len(events.list_by_execution(execution.id)) == 1
+    assert unit_of_work.rollbacks == 0
+
+
+def test_preserves_terminal_payload(application) -> None:
+    service, _, _, events, _ = application
+
+    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    service.attach_initial_attempt(
+        execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    payload = RuntimeEvent(
+        event_type=ExecutionEventType.ATTEMPT_FAILED,
+        timestamp=FINISHED_AT,
+        payload={
+            "code": "langgraph_execution_failed",
+            "message": "LangGraph execution failed.",
+            "retryable": False,
+            "details": {"exception_type": "RuntimeError"},
+        },
+    ).payload
+
+    service.finish(
+        execution.id,
+        AttemptStatus.FAILED,
+        EventId("event-failed"),
+        FINISHED_AT,
+        payload=payload,
+    )
+
+    terminal = events.list_by_execution(execution.id)[-1]
+    assert terminal.event_type == ExecutionEventType.ATTEMPT_FAILED
+    assert terminal.payload == payload

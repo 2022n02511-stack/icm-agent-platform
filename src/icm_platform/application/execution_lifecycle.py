@@ -17,12 +17,26 @@ from icm_platform.domain.executions import (
     Execution,
     ExecutionAttempt,
     ExecutionRequest,
+    ExecutionStatus,
 )
 from icm_platform.domain.primitives import (
     EventId,
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+)
+from icm_platform.domain.runtimes import RuntimeEvent
+
+_RUNTIME_ACTIVITY_EVENT_TYPES = frozenset(
+    {
+        ExecutionEventType.OUTPUT,
+        ExecutionEventType.TOOL_CALL,
+        ExecutionEventType.TOOL_RESULT,
+        ExecutionEventType.CHECKPOINT_CREATED,
+        ExecutionEventType.HUMAN_APPROVAL_REQUESTED,
+        ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
+        ExecutionEventType.ARTIFACT_CREATED,
+    }
 )
 
 
@@ -162,6 +176,7 @@ class ExecutionLifecycleApplicationService:
         status: AttemptStatus,
         event_id: EventId,
         finished_at: datetime,
+        payload: FrozenObject | None = None,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Finish the current attempt and persist its terminal event."""
         with self._unit_of_work():
@@ -183,7 +198,7 @@ class ExecutionLifecycleApplicationService:
                 attempt_id=updated_attempt.id,
                 event_type=self._terminal_event_type(status),
                 timestamp=finished_at,
-                payload=FrozenObject(()),
+                payload=payload if payload is not None else FrozenObject(()),
             )
             event = self._build_event(updated_attempt, draft)
             self._executions.save(updated_execution)
@@ -254,3 +269,52 @@ class ExecutionLifecycleApplicationService:
             raise ValueError(
                 f"Unsupported terminal attempt status: {status.value}"
             ) from exc
+
+    def record_runtime_event(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> ExecutionEvent:
+        """Persist one activity event from the current running attempt."""
+        if runtime_event.event_type not in _RUNTIME_ACTIVITY_EVENT_TYPES:
+            raise ValueError(
+                f"Runtime cannot emit lifecycle event: {runtime_event.event_type.value}"
+            )
+
+        with self._unit_of_work():
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            if execution.status != ExecutionStatus.RUNNING:
+                raise ValueError("Cannot record events for a non-running execution.")
+
+            if execution.current_attempt_id != attempt_id:
+                raise ValueError(
+                    "Runtime event does not belong to the current attempt."
+                )
+
+            attempt = next(
+                (item for item in attempts if item.id == attempt_id),
+                None,
+            )
+            if attempt is None:
+                raise ValueError("Current execution attempt was not found.")
+
+            if attempt.status != AttemptStatus.RUNNING:
+                raise ValueError("Cannot record events for a non-running attempt.")
+
+            draft = ExecutionEventDraft(
+                id=event_id,
+                execution_id=execution_id,
+                attempt_id=attempt_id,
+                event_type=runtime_event.event_type,
+                timestamp=runtime_event.timestamp,
+                payload=runtime_event.payload,
+            )
+            event = self._build_event(attempt, draft)
+            self._events.save(event)
+            return event
