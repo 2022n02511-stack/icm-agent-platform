@@ -1,0 +1,155 @@
+"""Tests for the default LangGraph workflow factory."""
+
+import asyncio
+from contextlib import aclosing
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+
+from icm_platform.application.execution_workspace_preparation import (
+    PreparedExecutionWorkspace,
+)
+from icm_platform.application.runtime_adapter import RuntimeInvocation
+from icm_platform.application.workspace_context import (
+    WorkspaceContextPlan,
+)
+from icm_platform.domain.primitives import freeze_json
+from icm_platform.infrastructure.runtimes.langgraph.graph_factory import (
+    DefaultLangGraphFactory,
+)
+
+
+class FakeModel:
+    """Record model prompts and return a predictable response."""
+
+    def __init__(self) -> None:
+        self.system_prompt: str | None = None
+        self.user_prompt: str | None = None
+
+    async def generate(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.system_prompt = system_prompt
+        self.user_prompt = user_prompt
+        return "Task completed."
+
+
+class FakeModelResolver:
+    """Return a model and record the requested snapshot."""
+
+    def __init__(self, model: FakeModel) -> None:
+        self.model = model
+        self.received_snapshot = None
+
+    def resolve(self, snapshot) -> FakeModel:
+        self.received_snapshot = snapshot
+        return self.model
+
+
+def make_invocation(tmp_path: Path) -> RuntimeInvocation:
+    """Create a minimal invocation for factory tests."""
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+
+    context_file = workspace_root / "AGENTS.md"
+    context_file.write_text(
+        "Follow the workspace instructions.",
+        encoding="utf-8",
+    )
+
+    workspace = PreparedExecutionWorkspace(
+        workspace_root=workspace_root,
+        context_plan=WorkspaceContextPlan(
+            resources=(
+                SimpleNamespace(
+                    layer=0,
+                    path=context_file,
+                    scope="global",
+                    reason="Root instructions",
+                    source="test",
+                ),
+            ),
+            diagnostics=(),
+        ),
+    )
+
+    resolved_context = SimpleNamespace(
+        task_revision=SimpleNamespace(
+            instructions="Complete the requested task.",
+        ),
+        model_config=SimpleNamespace(
+            id="model-config-test",
+            provider_id="provider-test",
+            model_name="test-model",
+            parameters=freeze_json({}),
+            credential_ref=None,
+            base_url=None,
+        ),
+    )
+
+    return cast(
+        RuntimeInvocation,
+        SimpleNamespace(
+            resolved_context=resolved_context,
+            workspace=workspace,
+            input=freeze_json({"task": "test", "count": 2}),
+        ),
+    )
+
+
+def test_factory_builds_and_executes_workflow(tmp_path: Path) -> None:
+    async def run_test() -> None:
+        model = FakeModel()
+        resolver = FakeModelResolver(model)
+        factory = DefaultLangGraphFactory(resolver)
+        invocation = make_invocation(tmp_path)
+
+        runnable = factory.build(invocation)
+
+        chunks = [
+            chunk
+            async for chunk in runnable.astream(
+                {},
+                stream_mode="updates",
+                version="v2",
+            )
+        ]
+
+        assert resolver.received_snapshot is invocation.resolved_context.model_config
+        assert model.system_prompt is not None
+        assert "Complete the requested task." in model.system_prompt
+        assert "Follow the workspace instructions." in model.system_prompt
+        assert model.user_prompt == '{"count": 2, "task": "test"}'
+
+        assert len(chunks) == 1
+        assert chunks[0]["type"] == "updates"
+        assert chunks[0]["data"]["agent"]["response"] == "Task completed."
+
+    asyncio.run(run_test())
+
+
+def test_factory_uses_the_supplied_input(tmp_path: Path) -> None:
+    async def run_test() -> None:
+        model = FakeModel()
+        resolver = FakeModelResolver(model)
+        factory = DefaultLangGraphFactory(resolver)
+        invocation = make_invocation(tmp_path)
+
+        runnable = factory.build(invocation)
+
+        async with aclosing(
+            runnable.astream(
+                {},
+                stream_mode="updates",
+                version="v2",
+            )
+        ) as stream:
+            await anext(stream)
+
+        assert resolver.received_snapshot is invocation.resolved_context.model_config
+        assert model.user_prompt == '{"count": 2, "task": "test"}'
+
+    asyncio.run(run_test())
