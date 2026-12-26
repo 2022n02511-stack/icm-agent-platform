@@ -144,6 +144,46 @@ class ExecutionLifecycleApplicationService:
             self._executions.save(execution)
             return execution
 
+    def create_and_start(
+        self,
+        execution_id: ExecutionId,
+        request: ExecutionRequest,
+        attempt_id: ExecutionAttemptId,
+        started_event_id: EventId,
+        created_at: datetime,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Create an execution and start its initial attempt atomically."""
+        with self._unit_of_work():
+            execution = self._coordinator.create(
+                execution_id=execution_id,
+                request=request,
+                created_at=created_at,
+            )
+            self._executions.save(execution)
+
+            attempts = self._attempts.list_by_execution(execution_id)
+            self._coordinator.validate(execution, attempts)
+
+            updated_execution, attempt = self._coordinator.attach_initial_attempt(
+                execution,
+                attempt_id,
+                created_at,
+            )
+
+            self._attempts.save(attempt)
+            self._executions.save(updated_execution)
+
+            updated_attempts = [*attempts, attempt]
+            self._validate_event_history(execution_id, updated_attempts)
+
+            return self._start_attempt(
+                updated_execution,
+                updated_attempts,
+                started_event_id,
+                started_at,
+            )
+
     def attach_initial_attempt(
         self,
         execution_id: ExecutionId,

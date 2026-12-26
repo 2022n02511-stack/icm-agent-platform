@@ -472,3 +472,63 @@ def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
     assert len(persisted_events) == 2
     assert [event.sequence for event in persisted_events] == [1, 2]
     assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
+
+
+@pytest.mark.parametrize("failure_point", ["attempt", "started_event"])
+def test_create_and_start_rolls_back_on_persistence_failure(
+    database,
+    repositories,
+    service,
+    execution_request,
+    failure_point,
+):
+    """A failed initial start must leave no partial lifecycle records."""
+    execution_id = ExecutionId(f"execution-create-rollback-{failure_point}")
+    attempt_id = ExecutionAttemptId(f"attempt-create-rollback-{failure_point}")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    if failure_point == "attempt":
+        original_save = attempt_repository.save
+
+        def fail_attempt_save(attempt):
+            raise RuntimeError("Simulated attempt persistence failure.")
+
+        attempt_repository.save = fail_attempt_save
+        expected_error = "Simulated attempt persistence failure"
+    else:
+        original_save = event_repository.save
+
+        def fail_event_save(event):
+            if event.event_type == ExecutionEventType.ATTEMPT_STARTED:
+                raise RuntimeError("Simulated start event persistence failure.")
+            original_save(event)
+
+        event_repository.save = fail_event_save
+        expected_error = "Simulated start event persistence failure"
+
+    try:
+        with pytest.raises(RuntimeError, match=expected_error):
+            service.create_and_start(
+                execution_id,
+                execution_request,
+                attempt_id,
+                EventId(f"event-create-rollback-{failure_point}"),
+                base_time,
+                base_time + timedelta(seconds=1),
+            )
+    finally:
+        if failure_point == "attempt":
+            attempt_repository.save = original_save
+        else:
+            event_repository.save = original_save
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is None
+    assert persisted_attempts == []
+    assert persisted_events == []

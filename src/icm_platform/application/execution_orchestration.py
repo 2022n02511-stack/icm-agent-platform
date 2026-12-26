@@ -104,20 +104,12 @@ class ExecutionOrchestrationApplicationService:
             ),
         )
 
-        self._lifecycle.create(
+        self._lifecycle.create_and_start(
             execution_id,
             request,
-            self._clock(),
-        )
-        self._lifecycle.attach_initial_attempt(
-            execution_id,
             attempt_id,
-            self._clock(),
-        )
-
-        self._lifecycle.start(
-            execution_id,
             self._event_id_factory(),
+            self._clock(),
             self._clock(),
         )
 

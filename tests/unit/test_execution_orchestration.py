@@ -248,6 +248,34 @@ class FakeLifecycle:
         )
         return self.execution, self.attempt
 
+    def create_and_start(
+        self,
+        execution_id,
+        request,
+        attempt_id,
+        started_event_id,
+        created_at,
+        started_at,
+    ):
+        self.calls.append("create_and_start")
+
+        self.execution = Execution(
+            id=execution_id,
+            request=request,
+            created_at=created_at,
+            status=ExecutionStatus.RUNNING,
+            current_attempt_id=attempt_id,
+        )
+        self.attempt = ExecutionAttempt(
+            id=attempt_id,
+            execution_id=execution_id,
+            attempt_number=1,
+            status=AttemptStatus.RUNNING,
+            created_at=created_at,
+            started_at=started_at,
+        )
+        return self.execution, self.attempt
+
 
 class FakeRuntimeStream:
     def __init__(self, events, error=None, cancelled=False):
@@ -345,7 +373,11 @@ def test_successful_execution_persists_activity_and_terminal_outcome(
     assert workspace.destination == Path("/tmp/icm-executions/execution-1/attempt-1")
     assert lifecycle.runtime_events == [activity]
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
-    assert lifecycle.calls == ["create", "attach", "start", "record", "finish"]
+    assert lifecycle.calls == [
+        "create_and_start",
+        "record",
+        "finish",
+    ]
     assert result.attempt.status == AttemptStatus.SUCCEEDED
     assert result.execution.status == ExecutionStatus.SUCCEEDED
     assert runtime.stream is not None
