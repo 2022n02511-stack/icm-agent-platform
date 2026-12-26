@@ -34,4 +34,5 @@ __all__ = [
     "RuntimeRegistrationApplicationService",
     "ModelConfigRegistrationApplicationService",
     "ExecutionPreparationApplicationService",
+    "WorkspaceMaterializationApplicationService",
 ]

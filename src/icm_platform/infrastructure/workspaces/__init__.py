@@ -5,4 +5,8 @@ from icm_platform.infrastructure.workspaces.discovery import (
     WorkspaceDiscoveryService,
 )
 
-__all__ = ["WorkspaceDiscovery", "WorkspaceDiscoveryService"]
+__all__ = [
+    "WorkspaceDiscovery",
+    "WorkspaceDiscoveryService",
+    "FilesystemWorkspaceMaterializer",
+]
