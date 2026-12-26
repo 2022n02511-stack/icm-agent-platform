@@ -49,4 +49,15 @@ class RuntimeExecutionApplicationService:
                 )
             raise
         else:
-            await self._adapter.cleanup(prepared)
+            try:
+                await self._adapter.cleanup(prepared)
+            except Exception as exc:
+                raise RuntimeCleanupError(type(exc).__name__) from exc
+
+
+class RuntimeCleanupError(Exception):
+    """Raised when runtime cleanup fails after execution completes."""
+
+    def __init__(self, exception_type: str) -> None:
+        self.exception_type = exception_type
+        super().__init__("Runtime cleanup failed.")

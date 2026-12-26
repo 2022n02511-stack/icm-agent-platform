@@ -1,0 +1,243 @@
+"""Coordinate end-to-end execution preparation and runtime orchestration."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+from uuid import uuid4
+
+from icm_platform.application.execution_lifecycle import (
+    ExecutionLifecycleApplicationService,
+)
+from icm_platform.application.execution_preparation import (
+    ExecutionPreparationApplicationService,
+)
+from icm_platform.application.execution_workspace_preparation import (
+    ExecutionWorkspacePreparationApplicationService,
+)
+from icm_platform.application.runtime_adapter import RuntimeInvocation
+from icm_platform.application.runtime_execution import (
+    RuntimeCleanupError,
+    RuntimeExecutionApplicationService,
+)
+from icm_platform.domain.events import ExecutionEventType
+from icm_platform.domain.executions import (
+    AttemptStatus,
+    Execution,
+    ExecutionAttempt,
+    ExecutionRequest,
+)
+from icm_platform.domain.primitives import (
+    EventId,
+    ExecutionAttemptId,
+    ExecutionId,
+    FrozenObject,
+    freeze_json,
+    utc_now,
+)
+
+
+class ExecutionWorkspaceDestinationProvider(Protocol):
+    """Allocate a unique destination for an execution workspace."""
+
+    def destination_for(self, execution_id: ExecutionId) -> Path: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResult:
+    """Final execution state and any non-fatal cleanup diagnostic."""
+
+    execution: Execution
+    attempt: ExecutionAttempt
+    cleanup_exception_type: str | None = None
+
+
+class ExecutionOrchestrationApplicationService:
+    """Coordinate preparation, lifecycle, runtime, and event handling."""
+
+    def __init__(
+        self,
+        *,
+        execution_preparation: ExecutionPreparationApplicationService,
+        workspace_preparation: ExecutionWorkspacePreparationApplicationService,
+        lifecycle: ExecutionLifecycleApplicationService,
+        runtime_execution: RuntimeExecutionApplicationService,
+        workspace_destinations: ExecutionWorkspaceDestinationProvider,
+        execution_id_factory: Callable[[], ExecutionId] = lambda: ExecutionId(
+            str(uuid4())
+        ),
+        attempt_id_factory: Callable[[], ExecutionAttemptId] = lambda: (
+            ExecutionAttemptId(str(uuid4()))
+        ),
+        event_id_factory: Callable[[], EventId] = lambda: EventId(str(uuid4())),
+        clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self._execution_preparation = execution_preparation
+        self._workspace_preparation = workspace_preparation
+        self._lifecycle = lifecycle
+        self._runtime_execution = runtime_execution
+        self._workspace_destinations = workspace_destinations
+        self._execution_id_factory = execution_id_factory
+        self._attempt_id_factory = attempt_id_factory
+        self._event_id_factory = event_id_factory
+        self._clock = clock
+
+    async def execute(self, request: ExecutionRequest) -> ExecutionResult:
+        """Prepare and execute one attempt, persisting its complete lifecycle."""
+        resolved_context = self._execution_preparation.prepare(request)
+
+        execution_id = self._execution_id_factory()
+        attempt_id = self._attempt_id_factory()
+
+        workspace = self._workspace_preparation.prepare(
+            resolved_context,
+            stage_path=request.stage_path,
+            destination=self._workspace_destinations.destination_for(execution_id),
+        )
+
+        self._lifecycle.create(
+            execution_id,
+            request,
+            self._clock(),
+        )
+        self._lifecycle.attach_initial_attempt(
+            execution_id,
+            attempt_id,
+            self._clock(),
+        )
+
+        self._lifecycle.start(
+            execution_id,
+            self._event_id_factory(),
+            self._clock(),
+        )
+
+        invocation = RuntimeInvocation(
+            execution_id=execution_id,
+            resolved_context=resolved_context,
+            workspace=workspace,
+            input=request.input,
+            policy=request.policy,
+        )
+
+        terminal_event = None
+        stream_error: Exception | None = None
+        contract_violation = False
+        cleanup_exception_type = None
+
+        runtime_stream = self._runtime_execution.execute(invocation).__aiter__()
+
+        while True:
+            try:
+                runtime_event = await anext(runtime_stream)
+            except StopAsyncIteration:
+                break
+            except RuntimeCleanupError as exc:
+                cleanup_exception_type = exc.exception_type
+                break
+            except Exception as exc:
+                stream_error = exc
+                break
+
+            if terminal_event is not None:
+                contract_violation = True
+                continue
+
+            if runtime_event.event_type in self._terminal_event_types():
+                terminal_event = runtime_event
+                continue
+
+            self._lifecycle.record_runtime_event(
+                execution_id,
+                attempt_id,
+                self._event_id_factory(),
+                runtime_event,
+            )
+
+        if stream_error is not None:
+            status = AttemptStatus.FAILED
+            payload = self._failure_payload(
+                "runtime_execution_failed",
+                "Runtime execution failed before producing a terminal event.",
+                type(stream_error).__name__,
+            )
+        elif contract_violation:
+            status = AttemptStatus.FAILED
+            payload = self._failure_payload(
+                "runtime_terminal_event_invalid",
+                "Runtime produced events after its terminal event.",
+            )
+        elif terminal_event is None:
+            status = AttemptStatus.FAILED
+            payload = self._failure_payload(
+                "runtime_terminal_event_missing",
+                "Runtime did not produce a terminal event.",
+            )
+        else:
+            status = self._attempt_status(terminal_event.event_type)
+            payload = terminal_event.payload
+
+        execution, attempt = self._lifecycle.finish(
+            execution_id,
+            status,
+            self._event_id_factory(),
+            self._clock(),
+            payload,
+        )
+
+        return ExecutionResult(
+            execution=execution,
+            attempt=attempt,
+            cleanup_exception_type=cleanup_exception_type,
+        )
+
+    @staticmethod
+    def _terminal_event_types() -> frozenset[ExecutionEventType]:
+        return frozenset(
+            {
+                ExecutionEventType.ATTEMPT_SUCCEEDED,
+                ExecutionEventType.ATTEMPT_FAILED,
+                ExecutionEventType.ATTEMPT_CANCELLED,
+                ExecutionEventType.ATTEMPT_INTERRUPTED,
+            }
+        )
+
+    @staticmethod
+    def _attempt_status(event_type: ExecutionEventType) -> AttemptStatus:
+        mapping = {
+            ExecutionEventType.ATTEMPT_SUCCEEDED: AttemptStatus.SUCCEEDED,
+            ExecutionEventType.ATTEMPT_FAILED: AttemptStatus.FAILED,
+            ExecutionEventType.ATTEMPT_CANCELLED: AttemptStatus.CANCELLED,
+            ExecutionEventType.ATTEMPT_INTERRUPTED: AttemptStatus.INTERRUPTED,
+        }
+
+        try:
+            return mapping[event_type]
+        except KeyError as exc:
+            raise ValueError(
+                f"Unsupported terminal event type: {event_type.value}"
+            ) from exc
+
+    @staticmethod
+    def _failure_payload(
+        code: str,
+        message: str,
+        exception_type: str | None = None,
+    ) -> FrozenObject:
+        details = (
+            {"exception_type": exception_type} if exception_type is not None else {}
+        )
+        payload = freeze_json(
+            {
+                "code": code,
+                "message": message,
+                "retryable": False,
+                "details": details,
+            }
+        )
+
+        if not isinstance(payload, FrozenObject):
+            raise TypeError("Failure payload must be a JSON object.")
+
+        return payload

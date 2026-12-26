@@ -1,7 +1,7 @@
 """Tests for runtime execution lifecycle coordination."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import cast
 
 import pytest
@@ -11,11 +11,13 @@ from icm_platform.application.runtime_adapter import (
     RuntimeInvocation,
 )
 from icm_platform.application.runtime_execution import (
+    RuntimeCleanupError,
     RuntimeExecutionApplicationService,
     RuntimeValidationError,
 )
 from icm_platform.domain.runtimes import (
     PreparedExecution,
+    RuntimeCapabilities,
     RuntimeEvent,
     RuntimeFailure,
     ValidationResult,
@@ -52,7 +54,7 @@ class FakeRuntimeAdapter:
             cast(RuntimeEvent, object()),
         ]
 
-    async def capabilities(self):
+    async def capabilities(self) -> RuntimeCapabilities:
         raise NotImplementedError
 
     async def validate(
@@ -173,9 +175,10 @@ def test_cleanup_failure_propagates_after_successful_execution() -> None:
     adapter = FakeRuntimeAdapter(cleanup_error=RuntimeError("Cleanup failed."))
     service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
 
-    with pytest.raises(RuntimeError, match="Cleanup failed"):
+    with pytest.raises(RuntimeCleanupError) as exc_info:
         asyncio.run(collect_events(service))
 
+    assert exc_info.value.exception_type == "RuntimeError"
     assert adapter.cleanup_calls == 1
 
 
@@ -201,7 +204,10 @@ def test_closing_event_stream_early_still_cleans_up() -> None:
     service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
 
     async def run() -> None:
-        stream = service.execute(make_invocation())
+        stream = cast(
+            AsyncGenerator[RuntimeEvent, None],
+            service.execute(make_invocation()),
+        )
 
         first_event = await anext(stream)
 

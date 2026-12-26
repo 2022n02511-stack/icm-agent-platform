@@ -1,0 +1,327 @@
+"""Tests for end-to-end execution orchestration."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from icm_platform.application.execution_orchestration import (
+    ExecutionOrchestrationApplicationService,
+)
+from icm_platform.application.execution_preparation import (
+    ResolvedExecutionContext,
+)
+from icm_platform.application.execution_workspace_preparation import (
+    PreparedExecutionWorkspace,
+)
+from icm_platform.application.runtime_adapter import RuntimeInvocation
+from icm_platform.application.runtime_execution import RuntimeCleanupError
+from icm_platform.domain.events import ExecutionEventType
+from icm_platform.domain.executions import (
+    AttemptStatus,
+    Execution,
+    ExecutionAttempt,
+    ExecutionRequest,
+    ExecutionStatus,
+    WorkspaceCapture,
+)
+from icm_platform.domain.primitives import (
+    AgentRevisionId,
+    EventId,
+    ExecutionAttemptId,
+    ExecutionId,
+    ModelConfigSnapshotId,
+    RuntimeId,
+    RuntimeRevisionId,
+    TaskRevisionId,
+    WorkspaceSnapshotId,
+)
+from icm_platform.domain.runtimes import RuntimeEvent
+
+CREATED_AT = datetime(2026, 12, 27, tzinfo=UTC)
+EXECUTION_ID = ExecutionId("execution-1")
+ATTEMPT_ID = ExecutionAttemptId("attempt-1")
+
+
+def make_request() -> ExecutionRequest:
+    return ExecutionRequest(
+        agent_revision_id=AgentRevisionId("agent-revision-1"),
+        task_revision_id=TaskRevisionId("task-revision-1"),
+        runtime_id=RuntimeId("runtime-1"),
+        runtime_revision_id=RuntimeRevisionId("runtime-revision-1"),
+        model_config_snapshot_id=ModelConfigSnapshotId("model-config-1"),
+        workspace_capture=WorkspaceCapture(
+            snapshot_id=WorkspaceSnapshotId("snapshot-1"),
+        ),
+        input={"topic": "agent architectures"},
+        stage_path="stages/01-research",
+    )
+
+
+def make_event(event_type: ExecutionEventType) -> RuntimeEvent:
+    return RuntimeEvent(
+        event_type=event_type,
+        timestamp=CREATED_AT,
+        payload={"message": "test event"},
+    )
+
+
+class FakeExecutionPreparation:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.result = cast(ResolvedExecutionContext, object())
+
+    def prepare(self, request: ExecutionRequest) -> ResolvedExecutionContext:
+        self.calls += 1
+        return self.result
+
+
+class FakeWorkspacePreparation:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.destination: Path | None = None
+        self.result = cast(PreparedExecutionWorkspace, object())
+
+    def prepare(
+        self,
+        resolved_context: ResolvedExecutionContext,
+        *,
+        stage_path: str | None,
+        destination: Path,
+    ) -> PreparedExecutionWorkspace:
+        self.calls += 1
+        self.destination = destination
+        return self.result
+
+
+class FakeLifecycle:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.runtime_events: list[RuntimeEvent] = []
+        self.finish_status: AttemptStatus | None = None
+        self.finish_payload = None
+        self.persistence_error: Exception | None = None
+
+        self.execution = Execution(
+            id=EXECUTION_ID,
+            request=make_request(),
+            created_at=CREATED_AT,
+            status=ExecutionStatus.RUNNING,
+            current_attempt_id=ATTEMPT_ID,
+        )
+        self.attempt = ExecutionAttempt(
+            id=ATTEMPT_ID,
+            execution_id=EXECUTION_ID,
+            attempt_number=1,
+            status=AttemptStatus.RUNNING,
+            created_at=CREATED_AT,
+            started_at=CREATED_AT,
+        )
+
+    def create(self, execution_id, request, created_at):
+        self.calls.append("create")
+        return self.execution
+
+    def attach_initial_attempt(self, execution_id, attempt_id, created_at):
+        self.calls.append("attach")
+        return self.execution, self.attempt
+
+    def start(self, execution_id, event_id, started_at):
+        self.calls.append("start")
+        return self.execution, self.attempt
+
+    def record_runtime_event(
+        self,
+        execution_id,
+        attempt_id,
+        event_id,
+        runtime_event,
+    ):
+        self.calls.append("record")
+        if self.persistence_error is not None:
+            raise self.persistence_error
+        self.runtime_events.append(runtime_event)
+
+    def finish(
+        self,
+        execution_id,
+        status,
+        event_id,
+        finished_at,
+        payload=None,
+    ):
+        self.calls.append("finish")
+        self.finish_status = status
+        self.finish_payload = payload
+
+        execution_status = {
+            AttemptStatus.SUCCEEDED: ExecutionStatus.SUCCEEDED,
+            AttemptStatus.FAILED: ExecutionStatus.FAILED,
+            AttemptStatus.CANCELLED: ExecutionStatus.CANCELLED,
+            AttemptStatus.INTERRUPTED: ExecutionStatus.INTERRUPTED,
+        }[status]
+
+        execution = self.execution.model_copy(
+            update={"status": execution_status},
+        )
+        attempt = self.attempt.model_copy(
+            update={
+                "status": status,
+                "finished_at": finished_at,
+            },
+        )
+        return execution, attempt
+
+
+class FakeRuntimeExecution:
+    def __init__(
+        self,
+        events: list[RuntimeEvent] | None = None,
+        *,
+        error: Exception | None = None,
+    ) -> None:
+        self.events = events or []
+        self.error = error
+        self.invocations: list[RuntimeInvocation] = []
+
+    async def execute(
+        self,
+        invocation: RuntimeInvocation,
+    ) -> AsyncIterator[RuntimeEvent]:
+        self.invocations.append(invocation)
+
+        for event in self.events:
+            yield event
+
+        if self.error is not None:
+            raise self.error
+
+
+class FakeWorkspaceDestinations:
+    def destination_for(self, execution_id: ExecutionId) -> Path:
+        return Path("/tmp/icm-executions") / str(execution_id)
+
+
+@pytest.fixture
+def application():
+    preparation = FakeExecutionPreparation()
+    workspace = FakeWorkspacePreparation()
+    lifecycle = FakeLifecycle()
+    runtime = FakeRuntimeExecution()
+
+    service = ExecutionOrchestrationApplicationService(
+        execution_preparation=cast(object, preparation),
+        workspace_preparation=cast(object, workspace),
+        lifecycle=cast(object, lifecycle),
+        runtime_execution=cast(object, runtime),
+        workspace_destinations=FakeWorkspaceDestinations(),
+        execution_id_factory=lambda: EXECUTION_ID,
+        attempt_id_factory=lambda: ATTEMPT_ID,
+        event_id_factory=lambda: EventId("event-1"),
+        clock=lambda: CREATED_AT,
+    )
+
+    return service, preparation, workspace, lifecycle, runtime
+
+
+def test_successful_execution_persists_activity_and_terminal_outcome(
+    application,
+) -> None:
+    service, preparation, workspace, lifecycle, runtime = application
+    activity = make_event(ExecutionEventType.OUTPUT)
+    terminal = make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)
+    runtime.events = [activity, terminal]
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert preparation.calls == 1
+    assert workspace.calls == 1
+    assert workspace.destination == Path("/tmp/icm-executions/execution-1")
+    assert lifecycle.runtime_events == [activity]
+    assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
+    assert lifecycle.calls == ["create", "attach", "start", "record", "finish"]
+    assert result.attempt.status == AttemptStatus.SUCCEEDED
+    assert result.execution.status == ExecutionStatus.SUCCEEDED
+
+
+def test_runtime_failure_terminal_event_is_preserved(application) -> None:
+    service, _, _, lifecycle, runtime = application
+    terminal = make_event(ExecutionEventType.ATTEMPT_FAILED)
+    runtime.events = [terminal]
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+    assert lifecycle.finish_payload == terminal.payload
+    assert result.attempt.status == AttemptStatus.FAILED
+
+
+def test_missing_terminal_event_fails_execution(application) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.OUTPUT)]
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert len(lifecycle.runtime_events) == 1
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+    assert lifecycle.finish_payload["code"] == "runtime_terminal_event_missing"
+    assert result.attempt.status == AttemptStatus.FAILED
+
+
+def test_events_after_terminal_event_are_contract_violation(application) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [
+        make_event(ExecutionEventType.ATTEMPT_SUCCEEDED),
+        make_event(ExecutionEventType.OUTPUT),
+    ]
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.runtime_events == []
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+    assert lifecycle.finish_payload["code"] == "runtime_terminal_event_invalid"
+    assert result.attempt.status == AttemptStatus.FAILED
+
+
+def test_cleanup_failure_does_not_replace_terminal_outcome(application) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
+    runtime.error = RuntimeCleanupError("RuntimeError")
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
+    assert result.attempt.status == AttemptStatus.SUCCEEDED
+    assert result.cleanup_exception_type == "RuntimeError"
+
+
+def test_runtime_stream_error_without_terminal_fails_execution(application) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.error = RuntimeError("Runtime failed.")
+
+    result = asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+    assert lifecycle.finish_payload["code"] == "runtime_execution_failed"
+    assert lifecycle.finish_payload["details"]["exception_type"] == "RuntimeError"
+    assert result.attempt.status == AttemptStatus.FAILED
+
+
+def test_persistence_failure_propagates_without_finishing_execution(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [
+        make_event(ExecutionEventType.OUTPUT),
+        make_event(ExecutionEventType.ATTEMPT_SUCCEEDED),
+    ]
+    lifecycle.persistence_error = RuntimeError("Database unavailable.")
+
+    with pytest.raises(RuntimeError, match="Database unavailable"):
+        asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status is None
+    assert "finish" not in lifecycle.calls
