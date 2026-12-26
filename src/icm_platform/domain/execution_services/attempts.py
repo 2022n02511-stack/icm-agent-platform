@@ -113,6 +113,10 @@ class ExecutionAttemptService:
         if actual_numbers != expected_numbers:
             raise ValueError("Attempt numbers must be sequential.")
 
+        first_attempt = min(attempts, key=lambda attempt: attempt.attempt_number)
+        if first_attempt.recovered_from_attempt_id is not None:
+            raise ValueError("The first attempt cannot have a recovery predecessor.")
+
         ordered_attempts = sorted(
             attempts,
             key=lambda attempt: attempt.attempt_number,
@@ -123,6 +127,20 @@ class ExecutionAttemptService:
             ordered_attempts[1:],
             strict=False,
         ):
+            if previous.status != AttemptStatus.INTERRUPTED:
+                raise ValueError(
+                    "Only an INTERRUPTED attempt can precede a recovery attempt."
+                )
+
+            if (
+                previous.finished_at is None
+                or current.created_at < previous.finished_at
+            ):
+                raise ValueError(
+                    "Recovery attempt cannot be created before the previous "
+                    "attempt finishes."
+                )
+
             if current.recovered_from_attempt_id != previous.id:
                 raise ValueError("Recovery chain must reference the previous attempt.")
 

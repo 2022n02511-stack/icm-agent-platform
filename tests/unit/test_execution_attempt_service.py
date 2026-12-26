@@ -304,9 +304,9 @@ def test_rejects_broken_recovery_chain(
         id="attempt-2",
         attempt_number=2,
         status=AttemptStatus.INTERRUPTED,
-        created_at=NOW + timedelta(seconds=1),
-        started_at=NOW + timedelta(seconds=2),
-        finished_at=NOW + timedelta(seconds=3),
+        created_at=NOW + timedelta(seconds=3),
+        started_at=NOW + timedelta(seconds=4),
+        finished_at=NOW + timedelta(seconds=5),
         recovered_from_attempt_id="different-attempt",
     )
 
@@ -400,3 +400,92 @@ def test_rejects_terminal_attempt_without_timestamps(
 ) -> None:
     with pytest.raises(ValueError, match="start and finish timestamps"):
         make_attempt(status=status)
+
+
+def test_rejects_first_attempt_with_recovery_predecessor(
+    service: ExecutionAttemptService,
+) -> None:
+    first = make_attempt(
+        recovered_from_attempt_id="previous-attempt",
+    )
+
+    with pytest.raises(ValueError, match="first attempt"):
+        service.recover(
+            [first],
+            interrupted_attempt_id=first.id,
+            new_attempt_id="attempt-2",
+            created_at=NOW + timedelta(seconds=3),
+        )
+
+
+def test_rejects_recovery_chain_with_non_interrupted_predecessor(
+    service: ExecutionAttemptService,
+) -> None:
+    first = make_attempt(
+        status=AttemptStatus.FAILED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
+    second = make_attempt(
+        id="attempt-2",
+        attempt_number=2,
+        status=AttemptStatus.INTERRUPTED,
+        created_at=NOW + timedelta(seconds=3),
+        started_at=NOW + timedelta(seconds=4),
+        finished_at=NOW + timedelta(seconds=5),
+        recovered_from_attempt_id=first.id,
+    )
+
+    with pytest.raises(ValueError, match="INTERRUPTED"):
+        service.recover(
+            [first, second],
+            interrupted_attempt_id=second.id,
+            new_attempt_id="attempt-3",
+            created_at=NOW + timedelta(seconds=6),
+        )
+
+
+def test_rejects_history_without_first_attempt(
+    service: ExecutionAttemptService,
+) -> None:
+    attempt = make_attempt(
+        attempt_number=2,
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=2),
+    )
+
+    with pytest.raises(ValueError, match="sequential"):
+        service.recover(
+            [attempt],
+            interrupted_attempt_id=attempt.id,
+            new_attempt_id="attempt-3",
+            created_at=NOW + timedelta(seconds=3),
+        )
+
+
+def test_rejects_recovery_created_before_previous_attempt_finished(
+    service: ExecutionAttemptService,
+) -> None:
+    first = make_attempt(
+        status=AttemptStatus.INTERRUPTED,
+        started_at=NOW + timedelta(seconds=1),
+        finished_at=NOW + timedelta(seconds=3),
+    )
+    second = make_attempt(
+        id="attempt-2",
+        attempt_number=2,
+        status=AttemptStatus.INTERRUPTED,
+        created_at=NOW + timedelta(seconds=2),
+        started_at=NOW + timedelta(seconds=4),
+        finished_at=NOW + timedelta(seconds=5),
+        recovered_from_attempt_id=first.id,
+    )
+
+    with pytest.raises(ValueError, match="before the previous"):
+        service.recover(
+            [first, second],
+            interrupted_attempt_id=second.id,
+            new_attempt_id="attempt-3",
+            created_at=NOW + timedelta(seconds=6),
+        )
