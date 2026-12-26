@@ -39,6 +39,8 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "artifacts",
             "runtime_revisions",
             "runtimes",
+            "model_providers",
+            "model_config_snapshots",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -46,7 +48,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "7b3e9c1a4d62"
+        assert revision == "3c8f2a91d6b4"
     finally:
         engine.dispose()
 
@@ -74,5 +76,7 @@ def test_workspace_migration_can_be_downgraded(tmp_path: Path) -> None:
         assert "executions" in tables
         assert "runtimes" not in tables
         assert "runtime_revisions" not in tables
+        assert "model_providers" not in tables
+        assert "model_config_snapshots" not in tables
     finally:
         engine.dispose()

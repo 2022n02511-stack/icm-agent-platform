@@ -10,6 +10,10 @@ from icm_platform.infrastructure.persistence.tables.executions import (
     execution_attempts,
     executions,
 )
+from icm_platform.infrastructure.persistence.tables.model_configs import (
+    model_config_snapshots,
+    model_providers,
+)
 from icm_platform.infrastructure.persistence.tables.runtimes import (
     runtime_revisions,
     runtimes,
@@ -38,4 +42,6 @@ __all__ = [
     "artifacts",
     "runtime_revisions",
     "runtimes",
+    "model_providers",
+    "model_config_snapshots",
 ]
