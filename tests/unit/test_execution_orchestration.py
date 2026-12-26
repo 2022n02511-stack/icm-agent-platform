@@ -186,6 +186,7 @@ class FakeRuntimeExecution:
         self.events = events or []
         self.error = error
         self.invocations: list[RuntimeInvocation] = []
+        self.cancelled = False
 
     async def execute(
         self,
@@ -198,6 +199,8 @@ class FakeRuntimeExecution:
 
         if self.error is not None:
             raise self.error
+        if self.cancelled:
+            raise asyncio.CancelledError
 
 
 class FakeWorkspaceDestinations:
@@ -325,3 +328,34 @@ def test_persistence_failure_propagates_without_finishing_execution(
 
     assert lifecycle.finish_status is None
     assert "finish" not in lifecycle.calls
+
+
+def test_cancellation_before_terminal_event_finishes_as_cancelled(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    activity = make_event(ExecutionEventType.OUTPUT)
+    runtime.events = [activity]
+    runtime.cancelled = True
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.runtime_events == [activity]
+    assert lifecycle.finish_status == AttemptStatus.CANCELLED
+    assert lifecycle.finish_payload["code"] == "execution_cancelled"
+    assert lifecycle.calls[-1] == "finish"
+
+
+def test_cancellation_after_terminal_event_preserves_terminal_outcome(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
+    runtime.cancelled = True
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
+    assert lifecycle.calls[-1] == "finish"

@@ -1,5 +1,6 @@
 """Coordinate end-to-end execution preparation and runtime orchestration."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -123,6 +124,7 @@ class ExecutionOrchestrationApplicationService:
 
         terminal_event = None
         stream_error: Exception | None = None
+        cancelled = False
         contract_violation = False
         cleanup_exception_type = None
 
@@ -135,6 +137,9 @@ class ExecutionOrchestrationApplicationService:
                 break
             except RuntimeCleanupError as exc:
                 cleanup_exception_type = exc.exception_type
+                break
+            except asyncio.CancelledError:
+                cancelled = True
                 break
             except Exception as exc:
                 stream_error = exc
@@ -155,7 +160,13 @@ class ExecutionOrchestrationApplicationService:
                 runtime_event,
             )
 
-        if stream_error is not None:
+        if cancelled and terminal_event is None:
+            status = AttemptStatus.CANCELLED
+            payload = self._failure_payload(
+                "execution_cancelled",
+                "Execution was cancelled before producing a terminal event.",
+            )
+        elif stream_error is not None:
             status = AttemptStatus.FAILED
             payload = self._failure_payload(
                 "runtime_execution_failed",
@@ -185,6 +196,9 @@ class ExecutionOrchestrationApplicationService:
             self._clock(),
             payload,
         )
+
+        if cancelled:
+            raise asyncio.CancelledError
 
         return ExecutionResult(
             execution=execution,
