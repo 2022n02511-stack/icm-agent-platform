@@ -131,6 +131,15 @@ class FakeLifecycle:
 
     def start(self, execution_id, event_id, started_at):
         self.calls.append("start")
+        self.execution = self.execution.model_copy(
+            update={"status": ExecutionStatus.RUNNING}
+        )
+        self.attempt = self.attempt.model_copy(
+            update={
+                "status": AttemptStatus.RUNNING,
+                "started_at": started_at,
+            }
+        )
         return self.execution, self.attempt
 
     def record_runtime_event(
@@ -174,6 +183,34 @@ class FakeLifecycle:
             },
         )
         return execution, attempt
+
+    def get_execution(self, execution_id):
+        self.calls.append("get_execution")
+        return self.execution
+
+    def recover(
+        self,
+        execution_id,
+        interrupted_attempt_id,
+        new_attempt_id,
+        created_at,
+    ):
+        self.calls.append("recover")
+        self.execution = self.execution.model_copy(
+            update={
+                "status": ExecutionStatus.PENDING,
+                "current_attempt_id": new_attempt_id,
+            }
+        )
+        self.attempt = ExecutionAttempt(
+            id=new_attempt_id,
+            execution_id=execution_id,
+            attempt_number=2,
+            status=AttemptStatus.PENDING,
+            created_at=created_at,
+            recovered_from_attempt_id=interrupted_attempt_id,
+        )
+        return self.execution, self.attempt
 
 
 class FakeRuntimeExecution:
@@ -363,3 +400,73 @@ def test_cancellation_after_terminal_event_preserves_terminal_outcome(
 
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.calls[-1] == "finish"
+
+
+def test_recovers_interrupted_execution_with_new_attempt_and_workspace(
+    application,
+) -> None:
+    service, preparation, workspace, lifecycle, runtime = application
+
+    interrupted_at = CREATED_AT
+    lifecycle.execution = lifecycle.execution.model_copy(
+        update={"status": ExecutionStatus.INTERRUPTED}
+    )
+    lifecycle.attempt = lifecycle.attempt.model_copy(
+        update={
+            "status": AttemptStatus.INTERRUPTED,
+            "finished_at": interrupted_at,
+        }
+    )
+
+    new_attempt_id = ExecutionAttemptId("attempt-2")
+    service._attempt_id_factory = lambda: new_attempt_id
+
+    activity = make_event(ExecutionEventType.OUTPUT)
+    terminal = make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)
+    runtime.events = [activity, terminal]
+
+    result = asyncio.run(service.recover(EXECUTION_ID, ATTEMPT_ID))
+
+    assert preparation.calls == 1
+    assert workspace.calls == 1
+    assert workspace.destination == Path("/tmp/icm-executions/execution-1/attempt-2")
+    assert runtime.invocations[0].execution_id == EXECUTION_ID
+    assert lifecycle.runtime_events == [activity]
+    assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
+    assert lifecycle.calls == [
+        "get_execution",
+        "recover",
+        "start",
+        "record",
+        "finish",
+    ]
+    assert result.attempt.id == new_attempt_id
+    assert result.attempt.attempt_number == 2
+    assert result.attempt.recovered_from_attempt_id == ATTEMPT_ID
+    assert result.attempt.status == AttemptStatus.SUCCEEDED
+    assert result.execution.status == ExecutionStatus.SUCCEEDED
+
+
+def test_recovery_preserves_original_request_and_input(application) -> None:
+    service, preparation, workspace, lifecycle, runtime = application
+
+    lifecycle.execution = lifecycle.execution.model_copy(
+        update={"status": ExecutionStatus.INTERRUPTED}
+    )
+    lifecycle.attempt = lifecycle.attempt.model_copy(
+        update={
+            "status": AttemptStatus.INTERRUPTED,
+            "finished_at": CREATED_AT,
+        }
+    )
+
+    runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
+
+    asyncio.run(service.recover(EXECUTION_ID, ATTEMPT_ID))
+
+    invocation = runtime.invocations[0]
+
+    assert invocation.input == make_request().input
+    assert invocation.resolved_context is preparation.result
+    assert workspace.calls == 1
+    assert lifecycle.execution.request == make_request()

@@ -129,6 +129,68 @@ class ExecutionOrchestrationApplicationService:
             policy=request.policy,
         )
 
+        return await self._run_attempt(
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            invocation=invocation,
+        )
+
+    async def recover(
+        self,
+        execution_id: ExecutionId,
+        interrupted_attempt_id: ExecutionAttemptId,
+    ) -> ExecutionResult:
+        """Recover an interrupted execution by starting a new attempt."""
+        execution = self._lifecycle.get_execution(execution_id)
+        request = execution.request
+
+        resolved_context = self._execution_preparation.prepare(request)
+        attempt_id = self._attempt_id_factory()
+
+        workspace = self._workspace_preparation.prepare(
+            resolved_context,
+            stage_path=request.stage_path,
+            destination=self._workspace_destinations.destination_for(
+                execution_id,
+                attempt_id,
+            ),
+        )
+
+        self._lifecycle.recover(
+            execution_id,
+            interrupted_attempt_id,
+            attempt_id,
+            self._clock(),
+        )
+
+        self._lifecycle.start(
+            execution_id,
+            self._event_id_factory(),
+            self._clock(),
+        )
+
+        invocation = RuntimeInvocation(
+            execution_id=execution_id,
+            resolved_context=resolved_context,
+            workspace=workspace,
+            input=request.input,
+            policy=request.policy,
+        )
+
+        return await self._run_attempt(
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            invocation=invocation,
+        )
+
+    async def _run_attempt(
+        self,
+        *,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        invocation: RuntimeInvocation,
+    ) -> ExecutionResult:
+        """Run and finalize one prepared execution attempt."""
         terminal_event = None
         stream_error: Exception | None = None
         cancelled = False
