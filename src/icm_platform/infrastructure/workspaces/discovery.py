@@ -1,5 +1,9 @@
 """Read-only discovery of existing ICM workspace structures."""
 
+from __future__ import annotations
+
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,20 +83,53 @@ class WorkspaceDiscoveryService:
 
     @staticmethod
     def _discover_files(root: Path) -> tuple[Path, ...]:
-        """Return sorted regular files without traversing symlinked directories."""
+        """Discover regular files using symlink-safe directory descriptors."""
+        if os.name != "posix":
+            raise NotImplementedError(
+                "Secure workspace discovery requires POSIX openat support."
+            )
+
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        root_fd = os.open(root, directory_flags)
         discovered: list[Path] = []
 
-        def walk(directory: Path) -> None:
-            for entry in sorted(directory.iterdir(), key=lambda item: item.name):
-                if entry.is_symlink():
+        def walk(directory_fd: int, directory_path: Path) -> None:
+            for name in sorted(os.listdir(directory_fd)):
+                entry_path = directory_path / name
+                entry_stat = os.stat(
+                    name,
+                    dir_fd=directory_fd,
+                    follow_symlinks=False,
+                )
+
+                if stat.S_ISLNK(entry_stat.st_mode):
                     continue
 
-                if entry.is_dir():
-                    walk(entry)
-                elif entry.is_file():
-                    discovered.append(entry)
+                if stat.S_ISDIR(entry_stat.st_mode):
+                    child_fd = os.open(
+                        name,
+                        directory_flags,
+                        dir_fd=directory_fd,
+                    )
+                    try:
+                        walk(child_fd, entry_path)
+                    finally:
+                        os.close(child_fd)
+                elif stat.S_ISREG(entry_stat.st_mode):
+                    discovered.append(entry_path)
+                else:
+                    raise ValueError(
+                        f"Workspace contains an unsupported filesystem entry: "
+                        f"{entry_path}"
+                    )
 
-        walk(root)
+        try:
+            walk(root_fd, root)
+        finally:
+            os.close(root_fd)
+
+        discovered.sort(key=lambda item: item.relative_to(root).as_posix())
+
         return tuple(discovered)
 
     @staticmethod

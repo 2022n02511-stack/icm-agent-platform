@@ -223,3 +223,14 @@ def test_does_not_follow_internal_symlinks(workspace: Path) -> None:
 
     assert link not in discovery.files
     assert target in discovery.files
+
+
+def test_rejects_fifo_in_workspace(tmp_path: Path) -> None:
+    import os
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    os.mkfifo(root / "named-pipe")
+
+    with pytest.raises(ValueError, match="unsupported filesystem entry"):
+        WorkspaceDiscoveryService().discover(root)
