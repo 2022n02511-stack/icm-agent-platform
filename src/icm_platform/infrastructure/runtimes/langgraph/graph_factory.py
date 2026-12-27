@@ -1,5 +1,6 @@
 """Factory boundary and default workflow construction for LangGraph."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
 from typing import Protocol, cast
@@ -110,14 +111,16 @@ class _CompiledLangGraphRunnable:
         self._initial_state = initial_state
         self._model = model
         self._closed = False
+        self._close_lock = asyncio.Lock()
 
     async def aclose(self) -> None:
-        """Close the model, allowing retries if cleanup fails."""
-        if self._closed:
-            return
+        """Close the model once, allowing retries if cleanup fails."""
+        async with self._close_lock:
+            if self._closed:
+                return
 
-        await self._model.aclose()
-        self._closed = True
+            await self._model.aclose()
+            self._closed = True
 
     async def _stream(
         self,

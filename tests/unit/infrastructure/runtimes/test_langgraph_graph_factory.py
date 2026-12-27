@@ -195,3 +195,141 @@ def test_aclose_can_retry_after_model_close_failure(
         assert model.close_calls == 2
 
     asyncio.run(run_test())
+
+
+def test_concurrent_aclose_closes_model_once(
+    tmp_path: Path,
+) -> None:
+    async def run_test() -> None:
+        class BlockingCloseModel(FakeModel):
+            def __init__(self) -> None:
+                super().__init__()
+                self.close_started = asyncio.Event()
+                self.allow_close = asyncio.Event()
+
+            async def aclose(self) -> None:
+                self.close_calls += 1
+                self.close_started.set()
+                await self.allow_close.wait()
+
+        model = BlockingCloseModel()
+        resolver = FakeModelResolver(model)
+        factory = DefaultLangGraphFactory(resolver)
+        runnable = factory.build(make_invocation(tmp_path))
+
+        first = asyncio.create_task(runnable.aclose())
+        await model.close_started.wait()
+
+        second = asyncio.create_task(runnable.aclose())
+        await asyncio.sleep(0)
+
+        model.allow_close.set()
+        await asyncio.gather(first, second)
+
+        assert model.close_calls == 1
+
+        await runnable.aclose()
+        assert model.close_calls == 1
+
+    asyncio.run(run_test())
+
+
+def test_aclose_can_retry_after_close_is_cancelled(
+    tmp_path: Path,
+) -> None:
+    async def run_test() -> None:
+        class BlockingCloseModel(FakeModel):
+            def __init__(self) -> None:
+                super().__init__()
+                self.close_started = asyncio.Event()
+                self.close_cancelled = asyncio.Event()
+
+            async def aclose(self) -> None:
+                self.close_calls += 1
+                self.close_started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.close_cancelled.set()
+                    raise
+
+        model = BlockingCloseModel()
+        factory = DefaultLangGraphFactory(FakeModelResolver(model))
+        runnable = factory.build(make_invocation(tmp_path))
+
+        close_task = asyncio.create_task(runnable.aclose())
+        await model.close_started.wait()
+
+        close_task.cancel()
+
+        try:
+            await close_task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("Expected close cancellation.")
+
+        assert model.close_cancelled.is_set()
+        assert model.close_calls == 1
+
+        # A subsequent caller must be able to acquire the lock and retry.
+        model.close_started.clear()
+        retry_task = asyncio.create_task(runnable.aclose())
+        await model.close_started.wait()
+
+        retry_task.cancel()
+        try:
+            await retry_task
+        except asyncio.CancelledError:
+            pass
+
+        assert model.close_calls == 2
+
+    asyncio.run(run_test())
+
+
+def test_cancelling_waiting_aclose_does_not_cancel_active_close(
+    tmp_path: Path,
+) -> None:
+    async def run_test() -> None:
+        class BlockingCloseModel(FakeModel):
+            def __init__(self) -> None:
+                super().__init__()
+                self.close_started = asyncio.Event()
+                self.allow_close = asyncio.Event()
+
+            async def aclose(self) -> None:
+                self.close_calls += 1
+                self.close_started.set()
+                await self.allow_close.wait()
+
+        model = BlockingCloseModel()
+        factory = DefaultLangGraphFactory(FakeModelResolver(model))
+        runnable = factory.build(make_invocation(tmp_path))
+
+        active_close = asyncio.create_task(runnable.aclose())
+        await model.close_started.wait()
+
+        waiting_close = asyncio.create_task(runnable.aclose())
+        await asyncio.sleep(0)
+
+        waiting_close.cancel()
+        try:
+            await waiting_close
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("Expected waiting close to be cancelled.")
+
+        assert model.close_calls == 1
+        assert not active_close.done()
+
+        model.allow_close.set()
+        await active_close
+
+        assert model.close_calls == 1
+
+        await runnable.aclose()
+        assert model.close_calls == 1
+
+    asyncio.run(run_test())
