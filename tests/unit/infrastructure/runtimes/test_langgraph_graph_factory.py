@@ -157,3 +157,41 @@ def test_factory_uses_the_supplied_input(tmp_path: Path) -> None:
         assert model.user_prompt == '{"count": 2, "task": "test"}'
 
     asyncio.run(run_test())
+
+
+def test_aclose_can_retry_after_model_close_failure(
+    tmp_path: Path,
+) -> None:
+    async def run_test() -> None:
+        class FailingCloseModel(FakeModel):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_first_close = True
+
+            async def aclose(self) -> None:
+                self.close_calls += 1
+                if self.fail_first_close:
+                    self.fail_first_close = False
+                    raise RuntimeError("Simulated close failure.")
+
+        model = FailingCloseModel()
+        resolver = FakeModelResolver(model)
+        factory = DefaultLangGraphFactory(resolver)
+        runnable = factory.build(make_invocation(tmp_path))
+
+        try:
+            await runnable.aclose()
+        except RuntimeError as exc:
+            assert str(exc) == "Simulated close failure."
+        else:
+            raise AssertionError("Expected the first close attempt to fail.")
+
+        assert model.close_calls == 1
+
+        await runnable.aclose()
+        assert model.close_calls == 2
+
+        await runnable.aclose()
+        assert model.close_calls == 2
+
+    asyncio.run(run_test())

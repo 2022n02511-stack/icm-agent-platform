@@ -112,12 +112,12 @@ class _CompiledLangGraphRunnable:
         self._closed = False
 
     async def aclose(self) -> None:
-        """Close the model exactly once."""
+        """Close the model, allowing retries if cleanup fails."""
         if self._closed:
             return
 
-        self._closed = True
         await self._model.aclose()
+        self._closed = True
 
     async def _stream(
         self,
