@@ -773,3 +773,164 @@ def test_concurrent_runtime_event_and_finish_preserve_terminal_order(
             ExecutionEventType.ATTEMPT_STARTED,
             ExecutionEventType.ATTEMPT_SUCCEEDED,
         ]
+
+
+def test_running_execution_cannot_be_recovered_after_database_restart(
+    tmp_path,
+    execution_request,
+):
+    """A persisted running attempt is not assumed interrupted after restart."""
+    database_path = tmp_path / "restart-recovery.db"
+    execution_id = ExecutionId("execution-restart-recovery")
+    attempt_id = ExecutionAttemptId("attempt-restart-recovery")
+    base_time = datetime(2026, 12, 27, tzinfo=UTC)
+
+    database = SQLiteDatabase(database_path)
+    metadata.create_all(database.engine)
+
+    provider = database.connection_provider
+    service = ExecutionLifecycleApplicationService(
+        execution_repository=SQLiteExecutionRepository(provider),
+        attempt_repository=SQLiteExecutionAttemptRepository(provider),
+        event_repository=SQLiteExecutionEventRepository(provider),
+        unit_of_work=SQLiteUnitOfWork(database),
+    )
+
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId("event-restart-started"),
+        base_time,
+        base_time + timedelta(seconds=1),
+    )
+    database.close()
+
+    reopened_database = SQLiteDatabase(database_path)
+    try:
+        reopened_database.initialize()
+        provider = reopened_database.connection_provider
+        execution_repository = SQLiteExecutionRepository(provider)
+        attempt_repository = SQLiteExecutionAttemptRepository(provider)
+        event_repository = SQLiteExecutionEventRepository(provider)
+
+        reopened_service = ExecutionLifecycleApplicationService(
+            execution_repository=execution_repository,
+            attempt_repository=attempt_repository,
+            event_repository=event_repository,
+            unit_of_work=SQLiteUnitOfWork(reopened_database),
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="Invalid execution transition: running -> pending",
+        ):
+            reopened_service.recover_and_start(
+                execution_id,
+                attempt_id,
+                ExecutionAttemptId("attempt-restart-recovered"),
+                EventId("event-restart-recovered"),
+                base_time + timedelta(seconds=2),
+                base_time + timedelta(seconds=3),
+            )
+
+        with SQLiteUnitOfWork(reopened_database)():
+            persisted_execution = execution_repository.get(execution_id)
+            persisted_attempts = attempt_repository.list_by_execution(execution_id)
+            persisted_events = event_repository.list_by_execution(execution_id)
+
+        assert persisted_execution is not None
+        assert persisted_execution.status == ExecutionStatus.RUNNING
+        assert persisted_execution.current_attempt_id == attempt_id
+        assert len(persisted_attempts) == 1
+        assert persisted_attempts[0].status == AttemptStatus.RUNNING
+        assert len(persisted_events) == 1
+        assert persisted_events[0].event_type == ExecutionEventType.ATTEMPT_STARTED
+    finally:
+        reopened_database.close()
+
+
+def test_interrupted_execution_can_be_recovered_after_database_restart(
+    tmp_path,
+    execution_request,
+):
+    """An explicitly interrupted attempt remains recoverable after restart."""
+    database_path = tmp_path / "interrupted-recovery.db"
+    execution_id = ExecutionId("execution-interrupted-recovery")
+    attempt_id = ExecutionAttemptId("attempt-interrupted-recovery")
+    recovered_attempt_id = ExecutionAttemptId("attempt-recovered")
+    base_time = datetime(2026, 12, 27, tzinfo=UTC)
+
+    database = SQLiteDatabase(database_path)
+    metadata.create_all(database.engine)
+
+    provider = database.connection_provider
+    service = ExecutionLifecycleApplicationService(
+        execution_repository=SQLiteExecutionRepository(provider),
+        attempt_repository=SQLiteExecutionAttemptRepository(provider),
+        event_repository=SQLiteExecutionEventRepository(provider),
+        unit_of_work=SQLiteUnitOfWork(database),
+    )
+
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId("event-interrupted-started"),
+        base_time,
+        base_time + timedelta(seconds=1),
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted"),
+        base_time + timedelta(seconds=2),
+    )
+    database.close()
+
+    reopened_database = SQLiteDatabase(database_path)
+    try:
+        reopened_database.initialize()
+        provider = reopened_database.connection_provider
+        execution_repository = SQLiteExecutionRepository(provider)
+        attempt_repository = SQLiteExecutionAttemptRepository(provider)
+        event_repository = SQLiteExecutionEventRepository(provider)
+
+        reopened_service = ExecutionLifecycleApplicationService(
+            execution_repository=execution_repository,
+            attempt_repository=attempt_repository,
+            event_repository=event_repository,
+            unit_of_work=SQLiteUnitOfWork(reopened_database),
+        )
+
+        recovered_execution, recovered_attempt = reopened_service.recover_and_start(
+            execution_id,
+            attempt_id,
+            recovered_attempt_id,
+            EventId("event-recovery-started"),
+            base_time + timedelta(seconds=3),
+            base_time + timedelta(seconds=4),
+        )
+
+        assert recovered_execution.status == ExecutionStatus.RUNNING
+        assert recovered_execution.current_attempt_id == recovered_attempt_id
+        assert recovered_attempt.status == AttemptStatus.RUNNING
+        assert recovered_attempt.attempt_number == 2
+        assert recovered_attempt.recovered_from_attempt_id == attempt_id
+
+        with SQLiteUnitOfWork(reopened_database)():
+            persisted_attempts = attempt_repository.list_by_execution(execution_id)
+            persisted_events = event_repository.list_by_execution(execution_id)
+
+        assert [attempt.status for attempt in persisted_attempts] == [
+            AttemptStatus.INTERRUPTED,
+            AttemptStatus.RUNNING,
+        ]
+        assert [event.event_type for event in persisted_events] == [
+            ExecutionEventType.ATTEMPT_STARTED,
+            ExecutionEventType.ATTEMPT_INTERRUPTED,
+            ExecutionEventType.ATTEMPT_STARTED,
+        ]
+    finally:
+        reopened_database.close()
