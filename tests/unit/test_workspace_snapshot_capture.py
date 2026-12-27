@@ -53,10 +53,13 @@ class FakeFileReader:
         self.read_paths: list[Path] = []
         self.fail_on: Path | None = None
 
-    def read_bytes(self, path: Path) -> bytes:
+    def read_bytes(self, root: Path, relative_path: str) -> bytes:
+        path = root / relative_path
         self.read_paths.append(path)
+
         if path == self.fail_on:
             raise OSError("Unable to read workspace file.")
+
         return self.contents[path]
 
 
@@ -369,26 +372,6 @@ def test_rejects_discovered_file_outside_workspace_root(
     assert capture_dependencies["repository"].saved == []
 
 
-def test_rejects_symlinked_files(
-    service,
-    capture_dependencies,
-    workspace_root,
-    tmp_path,
-):
-    target = tmp_path / "target.md"
-    target.write_bytes(b"target")
-
-    link = workspace_root / "linked.md"
-    link.symlink_to(target)
-
-    capture_dependencies["discovery"].files = (link,)
-
-    with pytest.raises(ValueError, match="symlink"):
-        service.capture(WORKSPACE_ID, workspace_root)
-
-    assert capture_dependencies["repository"].saved == []
-
-
 def test_preserves_created_by(
     service,
     workspace_root,
@@ -459,9 +442,9 @@ def test_reads_and_stores_content_outside_database_transaction(
     original_read = reader.read_bytes
     original_store = storage.store
 
-    def tracked_read(path: Path) -> bytes:
+    def tracked_read(root: Path, relative_path: str) -> bytes:
         assert not tracking_uow.active
-        return original_read(path)
+        return original_read(root, relative_path)
 
     def tracked_store(content: bytes) -> str:
         assert not tracking_uow.active

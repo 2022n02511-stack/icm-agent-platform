@@ -54,7 +54,7 @@ class WorkspaceDiscoveryReader(Protocol):
 class WorkspaceFileReader(Protocol):
     """Reads workspace file contents as bytes."""
 
-    def read_bytes(self, path: Path) -> bytes: ...
+    def read_bytes(self, root: Path, relative_path: str) -> bytes: ...
 
 
 class WorkspaceContentStorage(Protocol):
@@ -193,41 +193,25 @@ class WorkspaceSnapshotCaptureApplicationService:
             )
 
             try:
-                relative = candidate.resolve(strict=False).relative_to(root)
-            except ValueError as error:
-                raise ValueError(
-                    f"Discovered file is outside workspace: {discovered_path}"
-                ) from error
-
-            try:
                 lexical_relative = candidate.relative_to(root)
             except ValueError as error:
                 raise ValueError(
                     f"Discovered file is outside workspace: {discovered_path}"
                 ) from error
 
-            current = root
-            for part in lexical_relative.parts:
-                current = current / part
-                if current.is_symlink():
-                    raise ValueError(
-                        f"Discovered workspace file uses a symlink: {discovered_path}"
-                    )
+            if not lexical_relative.parts:
+                raise ValueError("Discovered workspace path must identify a file.")
 
-            if candidate.exists() and not candidate.is_file():
-                raise ValueError(
-                    f"Discovered workspace path is not a regular file: "
-                    f"{discovered_path}"
-                )
+            relative_path = lexical_relative.as_posix()
 
-            relative_path = relative.as_posix()
             if relative_path in seen_paths:
                 raise ValueError(
                     f"Duplicate discovered workspace path: {relative_path}"
                 )
             seen_paths.add(relative_path)
 
-            content = self._file_reader.read_bytes(candidate)
+            content = self._file_reader.read_bytes(root, relative_path)
+
             if not isinstance(content, bytes):
                 raise TypeError("Workspace file reader must return bytes.")
 

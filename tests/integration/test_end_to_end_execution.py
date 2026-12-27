@@ -90,18 +90,14 @@ from icm_platform.infrastructure.storage.filesystem import FilesystemContentStor
 from icm_platform.infrastructure.workspaces.discovery import (
     WorkspaceDiscoveryService,
 )
+from icm_platform.infrastructure.workspaces.file_reader import (
+    FilesystemWorkspaceFileReader,
+)
 from icm_platform.infrastructure.workspaces.materialization import (
     FilesystemWorkspaceMaterializer,
 )
 
 CREATED_AT = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
-
-
-class FileReader:
-    """Read workspace files as bytes."""
-
-    def read_bytes(self, path: Path) -> bytes:
-        return path.read_bytes()
 
 
 class TextReader:
@@ -390,7 +386,7 @@ def test_executes_and_persists_complete_langgraph_execution(
     snapshot_capture = WorkspaceSnapshotCaptureApplicationService(
         repository=workspace_repository,
         discovery_reader=WorkspaceDiscoveryService(),
-        file_reader=FileReader(),
+        file_reader=FilesystemWorkspaceFileReader(),
         content_storage=content_storage,
         unit_of_work=unit_of_work,
         id_factory=lambda: WorkspaceSnapshotId("workspace-snapshot-1"),
