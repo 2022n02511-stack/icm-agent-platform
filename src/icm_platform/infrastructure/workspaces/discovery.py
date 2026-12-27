@@ -39,13 +39,11 @@ class WorkspaceDiscoveryService:
         """Discover regular files under an existing workspace directory."""
         requested_root = Path(path)
 
-        if not requested_root.exists():
-            raise FileNotFoundError(requested_root)
+        try:
+            root = requested_root.resolve(strict=True)
+        except FileNotFoundError:
+            raise FileNotFoundError(requested_root) from None
 
-        if not requested_root.is_dir():
-            raise NotADirectoryError(requested_root)
-
-        root = requested_root.resolve(strict=True)
         files = self._discover_files(root)
 
         entrypoint = self._optional_file(root / "CLAUDE.md", files)

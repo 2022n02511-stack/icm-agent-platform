@@ -234,3 +234,16 @@ def test_rejects_fifo_in_workspace(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="unsupported filesystem entry"):
         WorkspaceDiscoveryService().discover(root)
+
+
+def test_resolves_symlinked_workspace_root(
+    workspace: Path,
+    tmp_path: Path,
+) -> None:
+    link = tmp_path / "workspace-link"
+    link.symlink_to(workspace, target_is_directory=True)
+
+    discovery = WorkspaceDiscoveryService().discover(link)
+
+    assert discovery.root == workspace.resolve()
+    assert discovery.context == (workspace / "CONTEXT.md").resolve()
