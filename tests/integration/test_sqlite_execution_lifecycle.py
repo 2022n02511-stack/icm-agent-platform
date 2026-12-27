@@ -24,6 +24,7 @@ from icm_platform.domain.primitives import (
     RuntimeRevisionId,
     TaskRevisionId,
 )
+from icm_platform.domain.runtimes import RuntimeEvent
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories.attempts import (
@@ -84,6 +85,20 @@ def execution_request():
         ),
         input={"prompt": "Hello"},
     )
+
+
+def start_running_execution(service, execution_request, execution_id):
+    """Create and start an execution for lifecycle concurrency tests."""
+    attempt_id = ExecutionAttemptId(f"{execution_id}-attempt")
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId(f"{execution_id}-started"),
+        datetime(2026, 12, 27, tzinfo=UTC),
+        datetime(2026, 12, 27, 0, 1, tzinfo=UTC),
+    )
+    return attempt_id
 
 
 def test_execution_lifecycle_persists_across_transactions(
@@ -615,3 +630,146 @@ def test_concurrent_recovery_allows_exactly_one_attempt(
     )
     assert len(persisted_events) == 3
     assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_STARTED
+
+
+def test_runtime_event_can_be_recorded_before_finish(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-event-first")
+    attempt_id = start_running_execution(service, execution_request, execution_id)
+
+    service.record_runtime_event(
+        execution_id,
+        attempt_id,
+        EventId("event-output"),
+        RuntimeEvent(
+            event_type=ExecutionEventType.OUTPUT,
+            timestamp=datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+            payload={"message": "output"},
+        ),
+    )
+
+    execution, attempt = service.finish(
+        execution_id,
+        AttemptStatus.SUCCEEDED,
+        EventId("event-finished"),
+        datetime(2026, 12, 27, 0, 3, tzinfo=UTC),
+    )
+
+    assert execution.status is ExecutionStatus.SUCCEEDED
+    assert attempt.status is AttemptStatus.SUCCEEDED
+
+
+def test_runtime_event_after_finish_is_rejected(
+    service,
+    execution_request,
+    repositories,
+):
+    execution_id = ExecutionId("execution-finish-first")
+    attempt_id = start_running_execution(service, execution_request, execution_id)
+
+    service.finish(
+        execution_id,
+        AttemptStatus.SUCCEEDED,
+        EventId("event-finished"),
+        datetime(2026, 12, 27, 0, 3, tzinfo=UTC),
+    )
+
+    with pytest.raises(ValueError, match="non-running execution"):
+        service.record_runtime_event(
+            execution_id,
+            attempt_id,
+            EventId("event-late-output"),
+            RuntimeEvent(
+                event_type=ExecutionEventType.OUTPUT,
+                timestamp=datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+                payload={"message": "late output"},
+            ),
+        )
+
+    with service._unit_of_work():
+        events = repositories[2].list_by_execution(execution_id)
+
+    assert [event.event_type for event in events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_SUCCEEDED,
+    ]
+
+
+def test_concurrent_runtime_event_and_finish_preserve_terminal_order(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """Concurrent activity and finish operations preserve event ordering."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    execution_id = ExecutionId("execution-concurrent-event-finish")
+    attempt_id = start_running_execution(service, execution_request, execution_id)
+    barrier = Barrier(2)
+
+    def record_event():
+        barrier.wait()
+        try:
+            service.record_runtime_event(
+                execution_id,
+                attempt_id,
+                EventId("event-concurrent-output"),
+                RuntimeEvent(
+                    event_type=ExecutionEventType.OUTPUT,
+                    timestamp=datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+                    payload={"message": "concurrent output"},
+                ),
+            )
+            return "event-recorded"
+        except ValueError:
+            return "event-rejected"
+
+    def finish_execution():
+        barrier.wait()
+        service.finish(
+            execution_id,
+            AttemptStatus.SUCCEEDED,
+            EventId("event-concurrent-finished"),
+            datetime(2026, 12, 27, 0, 3, tzinfo=UTC),
+        )
+        return "finished"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        event_future = executor.submit(record_event)
+        finish_future = executor.submit(finish_execution)
+        outcomes = [event_future.result(), finish_future.result()]
+
+    assert "finished" in outcomes
+    assert outcomes.count("event-recorded") + outcomes.count("event-rejected") == 1
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.status == ExecutionStatus.SUCCEEDED
+    assert len(persisted_attempts) == 1
+    assert persisted_attempts[0].status == AttemptStatus.SUCCEEDED
+
+    event_types = [event.event_type for event in persisted_events]
+    assert event_types[0] == ExecutionEventType.ATTEMPT_STARTED
+    assert event_types[-1] == ExecutionEventType.ATTEMPT_SUCCEEDED
+
+    if "event-recorded" in outcomes:
+        assert event_types == [
+            ExecutionEventType.ATTEMPT_STARTED,
+            ExecutionEventType.OUTPUT,
+            ExecutionEventType.ATTEMPT_SUCCEEDED,
+        ]
+    else:
+        assert event_types == [
+            ExecutionEventType.ATTEMPT_STARTED,
+            ExecutionEventType.ATTEMPT_SUCCEEDED,
+        ]

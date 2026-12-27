@@ -140,6 +140,61 @@ class FakeModelResolver:
         return self.model
 
 
+class ConcurrentModelBarrier:
+    """Wait until all participating models have started inference."""
+
+    def __init__(self, parties: int) -> None:
+        self.parties = parties
+        self.arrived = 0
+        self.event = asyncio.Event()
+
+    async def wait(self) -> None:
+        self.arrived += 1
+        if self.arrived == self.parties:
+            self.event.set()
+        await self.event.wait()
+
+
+class ConcurrentFakeModel:
+    """Record isolated prompts and wait for concurrent inference."""
+
+    def __init__(self, barrier: ConcurrentModelBarrier) -> None:
+        self.barrier = barrier
+        self.system_prompt = ""
+        self.user_prompt = ""
+        self.close_calls = 0
+
+    async def generate(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.system_prompt = system_prompt
+        self.user_prompt = user_prompt
+
+        await self.barrier.wait()
+
+        return f"completed:{user_prompt}"
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
+
+
+class ConcurrentFakeModelResolver:
+    """Create a distinct model for every invocation."""
+
+    def __init__(self, barrier: ConcurrentModelBarrier) -> None:
+        self.barrier = barrier
+        self.models: list[ConcurrentFakeModel] = []
+
+    def resolve(self, snapshot: ModelConfigSnapshot) -> ConcurrentFakeModel:
+        del snapshot
+        model = ConcurrentFakeModel(self.barrier)
+        self.models.append(model)
+        return model
+
+
 class WorkspaceDestinations:
     """Allocate an isolated workspace directory for an attempt."""
 
@@ -154,6 +209,23 @@ class WorkspaceDestinations:
         parent = self.root / str(execution_id)
         parent.mkdir(parents=True, exist_ok=True)
         return parent / str(attempt_id)
+
+
+class RecordingWorkspaceDestinations(WorkspaceDestinations):
+    """Record the workspace destination allocated to each attempt."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.destinations: dict[ExecutionId, Path] = {}
+
+    def destination_for(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+    ) -> Path:
+        destination = super().destination_for(execution_id, attempt_id)
+        self.destinations[execution_id] = destination
+        return destination
 
 
 def test_executes_and_persists_complete_langgraph_execution(
@@ -435,5 +507,128 @@ def test_executes_and_persists_complete_langgraph_execution(
         ExecutionEventType.OUTPUT,
         ExecutionEventType.ATTEMPT_SUCCEEDED,
     ]
+
+    # Run two executions concurrently through the same application services.
+    barrier = ConcurrentModelBarrier(parties=2)
+    concurrent_resolver = ConcurrentFakeModelResolver(barrier)
+
+    concurrent_adapter = LangGraphRuntimeAdapter(
+        runtime_id=runtime_id,
+        graph_factory=DefaultLangGraphFactory(concurrent_resolver),
+    )
+
+    concurrent_destinations = RecordingWorkspaceDestinations(
+        tmp_path / "concurrent-executions"
+    )
+
+    concurrent_orchestration = ExecutionOrchestrationApplicationService(
+        execution_preparation=execution_preparation,
+        workspace_preparation=workspace_preparation,
+        lifecycle=lifecycle,
+        runtime_execution=RuntimeExecutionApplicationService(concurrent_adapter),
+        workspace_destinations=concurrent_destinations,
+        execution_id_factory=iter(
+            (
+                ExecutionId("execution-concurrent-1"),
+                ExecutionId("execution-concurrent-2"),
+            )
+        ).__next__,
+        attempt_id_factory=iter(
+            (
+                ExecutionAttemptId("attempt-concurrent-1"),
+                ExecutionAttemptId("attempt-concurrent-2"),
+            )
+        ).__next__,
+        event_id_factory=iter(
+            EventId(f"concurrent-event-{index}") for index in range(1, 7)
+        ).__next__,
+        clock=lambda: CREATED_AT,
+    )
+
+    first_request = request.model_copy(
+        update={"input": {"topic": "first independent topic"}}
+    )
+    second_request = request.model_copy(
+        update={"input": {"topic": "second independent topic"}}
+    )
+
+    async def execute_concurrently():
+        return await asyncio.gather(
+            concurrent_orchestration.execute(first_request),
+            concurrent_orchestration.execute(second_request),
+        )
+
+    first_result, second_result = asyncio.run(execute_concurrently())
+
+    # Each execution received a distinct, independently materialized workspace.
+    destinations = concurrent_destinations.destinations
+
+    first_workspace = destinations[first_result.execution.id]
+    second_workspace = destinations[second_result.execution.id]
+
+    assert first_workspace != second_workspace
+    assert first_workspace.is_dir()
+    assert second_workspace.is_dir()
+
+    for workspace in (first_workspace, second_workspace):
+        assert (workspace / "CLAUDE.md").read_text(
+            encoding="utf-8"
+        ) == "Root instructions: be concise."
+        assert (workspace / "CONTEXT.md").read_text(
+            encoding="utf-8"
+        ) == "Workspace context: research carefully."
+        assert (workspace / "stages" / "01-research" / "CONTEXT.md").is_file()
+
+    # Both executions completed successfully and remained independent.
+    assert first_result.execution.id != second_result.execution.id
+    assert first_result.attempt.id != second_result.attempt.id
+
+    for result in (first_result, second_result):
+        assert result.execution.status is ExecutionStatus.SUCCEEDED
+        assert result.attempt.status is AttemptStatus.SUCCEEDED
+        assert result.cleanup_exception_type is None
+
+    # Each execution received its own model instance and model lifecycle.
+    assert len(concurrent_resolver.models) == 2
+    assert concurrent_resolver.models[0] is not concurrent_resolver.models[1]
+    assert all(model.close_calls == 1 for model in concurrent_resolver.models)
+
+    prompts = {model.user_prompt for model in concurrent_resolver.models}
+    assert prompts == {
+        '{"topic": "first independent topic"}',
+        '{"topic": "second independent topic"}',
+    }
+
+    # Both models received the expected immutable workspace context.
+    for model in concurrent_resolver.models:
+        assert "Root instructions: be concise." in model.system_prompt
+        assert "MUTATED SOURCE" not in model.system_prompt
+
+    # Verify that each execution has its own persisted attempt and event history.
+    with unit_of_work():
+        for result in (first_result, second_result):
+            persisted_execution = execution_repository.get(result.execution.id)
+            persisted_attempts = attempt_repository.list_by_execution(
+                result.execution.id
+            )
+            persisted_events = event_repository.list_by_execution(result.execution.id)
+
+            assert persisted_execution is not None
+            assert persisted_execution.status is ExecutionStatus.SUCCEEDED
+            assert len(persisted_attempts) == 1
+            assert persisted_attempts[0].id == result.attempt.id
+            assert persisted_attempts[0].status is AttemptStatus.SUCCEEDED
+
+            assert [event.sequence for event in persisted_events] == [
+                1,
+                2,
+                3,
+            ]
+            assert persisted_events[0].event_type is (
+                ExecutionEventType.ATTEMPT_STARTED
+            )
+            assert persisted_events[-1].event_type is (
+                ExecutionEventType.ATTEMPT_SUCCEEDED
+            )
 
     database.close()
