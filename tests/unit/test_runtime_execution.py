@@ -384,3 +384,94 @@ def test_cancellation_closes_runtime_event_stream() -> None:
         assert adapter.cleanup_calls == 1
 
     asyncio.run(run())
+
+
+def test_validation_exception_does_not_prepare_or_cleanup() -> None:
+    original_error = RuntimeError("Validation failed.")
+
+    class FailingValidationAdapter(FakeRuntimeAdapter):
+        async def validate(
+            self,
+            invocation: RuntimeInvocation,
+        ) -> ValidationResult:
+            self.validate_calls += 1
+            raise original_error
+
+    adapter = FailingValidationAdapter()
+    service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+    with pytest.raises(RuntimeError, match="Validation failed") as exc_info:
+        asyncio.run(collect_events(service))
+
+    assert exc_info.value is original_error
+    assert adapter.validate_calls == 1
+    assert adapter.prepare_calls == 0
+    assert adapter.execute_calls == 0
+    assert adapter.cleanup_calls == 0
+
+
+def test_cancellation_during_preparation_does_not_cleanup() -> None:
+    async def run() -> None:
+        class BlockingPreparationAdapter(FakeRuntimeAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.prepare_started = asyncio.Event()
+                self.prepare_cancelled = asyncio.Event()
+
+            async def prepare(
+                self,
+                invocation: RuntimeInvocation,
+            ) -> PreparedExecution:
+                self.prepare_calls += 1
+                self.prepare_started.set()
+
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.prepare_cancelled.set()
+                    raise
+
+        adapter = BlockingPreparationAdapter()
+        service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+        execution_task = asyncio.create_task(collect_events(service))
+        await adapter.prepare_started.wait()
+        execution_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await execution_task
+
+        assert adapter.prepare_cancelled.is_set()
+        assert adapter.validate_calls == 1
+        assert adapter.prepare_calls == 1
+        assert adapter.execute_calls == 0
+        assert adapter.cleanup_calls == 0
+
+    asyncio.run(run())
+
+
+def test_execution_failure_before_first_event_still_cleans_up() -> None:
+    original_error = RuntimeError("Execution failed before first event.")
+
+    class FailingExecutionAdapter(FakeRuntimeAdapter):
+        async def execute(
+            self,
+            prepared: PreparedExecution,
+        ) -> AsyncIterator[RuntimeEvent]:
+            self.execute_calls += 1
+            raise original_error
+            yield cast(RuntimeEvent, object())
+
+    adapter = FailingExecutionAdapter()
+    service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+    with pytest.raises(
+        RuntimeError,
+        match="Execution failed before first event",
+    ) as exc_info:
+        asyncio.run(collect_events(service))
+
+    assert exc_info.value is original_error
+    assert adapter.prepare_calls == 1
+    assert adapter.execute_calls == 1
+    assert adapter.cleanup_calls == 1
