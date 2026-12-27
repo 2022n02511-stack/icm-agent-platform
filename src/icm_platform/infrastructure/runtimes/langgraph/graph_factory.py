@@ -35,7 +35,11 @@ class LangGraphRunnable(Protocol):
 
 
 class LangGraphFactory(Protocol):
-    """Construct a compiled LangGraph workflow for an invocation."""
+    """Construct a compiled LangGraph workflow for an invocation.
+
+    Implementations must either return a fully initialized runnable that
+    owns its resources or release partially acquired resources before raising.
+    """
 
     def build(self, invocation: RuntimeInvocation) -> LangGraphRunnable: ...
 

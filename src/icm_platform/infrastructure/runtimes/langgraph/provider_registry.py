@@ -11,11 +11,13 @@ from icm_platform.infrastructure.runtimes.langgraph.model import (
 
 
 class LangGraphModelFactory(Protocol):
-    """Create a LangGraph-compatible model from a model snapshot."""
+    """Create a LangGraph-compatible model from a model snapshot.
 
-    def create(self, snapshot: ModelConfigSnapshot) -> LangGraphModel:
-        """Create the configured provider model."""
-        ...
+    Implementations must either return a fully initialized model or release
+    partially acquired resources before raising.
+    """
+
+    def create(self, snapshot: ModelConfigSnapshot) -> LangGraphModel: ...
 
 
 class ProviderLangGraphModelResolver:
