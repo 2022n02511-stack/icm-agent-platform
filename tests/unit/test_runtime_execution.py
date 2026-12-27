@@ -222,3 +222,165 @@ def test_closing_event_stream_early_still_cleans_up() -> None:
     assert adapter.prepare_calls == 1
     assert adapter.execute_calls == 1
     assert adapter.cleanup_calls == 1
+
+
+def test_cancellation_during_execution_still_cleans_up() -> None:
+    async def run() -> None:
+        class BlockingRuntimeAdapter(FakeRuntimeAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.execution_started = asyncio.Event()
+                self.execution_cancelled = asyncio.Event()
+
+            async def execute(
+                self,
+                prepared: PreparedExecution,
+            ) -> AsyncIterator[RuntimeEvent]:
+                self.execute_calls += 1
+                self.execution_started.set()
+
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.execution_cancelled.set()
+                    raise
+
+                yield self.events[0]
+
+        adapter = BlockingRuntimeAdapter()
+        service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+        async def consume() -> None:
+            async for _ in service.execute(make_invocation()):
+                pass
+
+        execution_task = asyncio.create_task(consume())
+
+        await adapter.execution_started.wait()
+        execution_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await execution_task
+
+        assert adapter.execution_cancelled.is_set()
+        assert adapter.validate_calls == 1
+        assert adapter.prepare_calls == 1
+        assert adapter.execute_calls == 1
+        assert adapter.cleanup_calls == 1
+
+    asyncio.run(run())
+
+
+def test_cleanup_failure_does_not_replace_execution_cancellation() -> None:
+    async def run() -> None:
+        class BlockingRuntimeAdapter(FakeRuntimeAdapter):
+            def __init__(self) -> None:
+                super().__init__(cleanup_error=RuntimeError("Cleanup failed."))
+                self.execution_started = asyncio.Event()
+
+            async def execute(
+                self,
+                prepared: PreparedExecution,
+            ) -> AsyncIterator[RuntimeEvent]:
+                self.execute_calls += 1
+                self.execution_started.set()
+                await asyncio.Event().wait()
+                yield self.events[0]
+
+        adapter = BlockingRuntimeAdapter()
+        service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+        async def consume() -> None:
+            async for _ in service.execute(make_invocation()):
+                pass
+
+        execution_task = asyncio.create_task(consume())
+        await adapter.execution_started.wait()
+        execution_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await execution_task
+
+        assert adapter.cleanup_calls == 1
+        assert any(
+            "Runtime cleanup also failed: RuntimeError" in note
+            for note in getattr(exc_info.value, "__notes__", [])
+        )
+
+    asyncio.run(run())
+
+
+def test_cancellation_during_cleanup_propagates() -> None:
+    async def run() -> None:
+        class BlockingCleanupAdapter(FakeRuntimeAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.cleanup_started = asyncio.Event()
+                self.cleanup_cancelled = asyncio.Event()
+
+            async def cleanup(self, prepared: PreparedExecution) -> None:
+                self.cleanup_calls += 1
+                self.cleanup_started.set()
+
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.cleanup_cancelled.set()
+                    raise
+
+        adapter = BlockingCleanupAdapter()
+        service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+        execution_task = asyncio.create_task(collect_events(service))
+
+        await adapter.cleanup_started.wait()
+        execution_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await execution_task
+
+        assert adapter.cleanup_cancelled.is_set()
+        assert adapter.cleanup_calls == 1
+        assert adapter.execute_calls == 1
+
+    asyncio.run(run())
+
+
+def test_cancellation_closes_runtime_event_stream() -> None:
+    async def run() -> None:
+        class BlockingStreamAdapter(FakeRuntimeAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.execution_started = asyncio.Event()
+                self.stream_closed = asyncio.Event()
+
+            async def execute(
+                self,
+                prepared: PreparedExecution,
+            ) -> AsyncIterator[RuntimeEvent]:
+                self.execute_calls += 1
+                try:
+                    self.execution_started.set()
+                    await asyncio.Event().wait()
+                    yield self.events[0]
+                finally:
+                    self.stream_closed.set()
+
+        adapter = BlockingStreamAdapter()
+        service = RuntimeExecutionApplicationService(cast(RuntimeAdapter, adapter))
+
+        async def consume() -> None:
+            async for _ in service.execute(make_invocation()):
+                pass
+
+        execution_task = asyncio.create_task(consume())
+        await adapter.execution_started.wait()
+        execution_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await execution_task
+
+        assert adapter.stream_closed.is_set()
+        assert adapter.cleanup_calls == 1
+
+    asyncio.run(run())
