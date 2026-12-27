@@ -212,9 +212,11 @@ class ExecutionOrchestrationApplicationService:
         """Run and finalize one prepared execution attempt."""
         terminal_event = None
         stream_error: Exception | None = None
+        persistence_error: Exception | None = None
         cancelled = False
         contract_violation = False
         cleanup_exception_type = None
+        close_cancelled = False
 
         runtime_stream = self._runtime_execution.execute(invocation)
 
@@ -242,16 +244,36 @@ class ExecutionOrchestrationApplicationService:
                     terminal_event = runtime_event
                     continue
 
-                self._lifecycle.record_runtime_event(
-                    execution_id,
-                    attempt_id,
-                    self._event_id_factory(),
-                    runtime_event,
-                )
+                try:
+                    self._lifecycle.record_runtime_event(
+                        execution_id,
+                        attempt_id,
+                        self._event_id_factory(),
+                        runtime_event,
+                    )
+                except Exception as exc:
+                    persistence_error = exc
+                    break
         finally:
-            await runtime_stream.aclose()
+            try:
+                await runtime_stream.aclose()
+            except asyncio.CancelledError:
+                close_cancelled = True
+            except Exception as close_error:
+                if persistence_error is not None:
+                    persistence_error.add_note(
+                        "Runtime stream cleanup also failed: "
+                        f"{type(close_error).__name__}: {close_error}"
+                    )
+                elif stream_error is not None:
+                    stream_error.add_note(
+                        "Runtime stream cleanup also failed: "
+                        f"{type(close_error).__name__}: {close_error}"
+                    )
+                else:
+                    stream_error = close_error
 
-        if cancelled and terminal_event is None:
+        if (cancelled or close_cancelled) and terminal_event is None:
             status = AttemptStatus.CANCELLED
             payload = self._failure_payload(
                 "execution_cancelled",
@@ -263,6 +285,13 @@ class ExecutionOrchestrationApplicationService:
                 "runtime_execution_failed",
                 "Runtime execution failed before producing a terminal event.",
                 type(stream_error).__name__,
+            )
+        elif persistence_error is not None:
+            status = AttemptStatus.FAILED
+            payload = self._failure_payload(
+                "runtime_event_persistence_failed",
+                "Failed to persist a runtime event.",
+                type(persistence_error).__name__,
             )
         elif contract_violation:
             status = AttemptStatus.FAILED
@@ -280,15 +309,27 @@ class ExecutionOrchestrationApplicationService:
             status = self._attempt_status(terminal_event.event_type)
             payload = terminal_event.payload
 
-        execution, attempt = self._lifecycle.finish(
-            execution_id,
-            status,
-            self._event_id_factory(),
-            self._clock(),
-            payload,
-        )
+        try:
+            execution, attempt = self._lifecycle.finish(
+                execution_id,
+                status,
+                self._event_id_factory(),
+                self._clock(),
+                payload,
+            )
+        except BaseException as finish_error:
+            if persistence_error is not None:
+                persistence_error.add_note(
+                    "Attempt finalization also failed: "
+                    f"{type(finish_error).__name__}: {finish_error}"
+                )
+                raise persistence_error from finish_error
+            raise
 
-        if cancelled:
+        if persistence_error is not None:
+            raise persistence_error
+
+        if cancelled or close_cancelled:
             raise asyncio.CancelledError
 
         return ExecutionResult(

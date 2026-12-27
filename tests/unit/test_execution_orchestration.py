@@ -461,7 +461,7 @@ def test_runtime_stream_error_without_terminal_fails_execution(application) -> N
     assert result.attempt.status == AttemptStatus.FAILED
 
 
-def test_persistence_failure_propagates_without_finishing_execution(
+def test_persistence_failure_fails_attempt_and_preserves_original_error(
     application,
 ) -> None:
     service, _, _, lifecycle, runtime = application
@@ -469,13 +469,16 @@ def test_persistence_failure_propagates_without_finishing_execution(
         make_event(ExecutionEventType.OUTPUT),
         make_event(ExecutionEventType.ATTEMPT_SUCCEEDED),
     ]
-    lifecycle.persistence_error = RuntimeError("Database unavailable.")
+    persistence_error = RuntimeError("Database unavailable.")
+    lifecycle.persistence_error = persistence_error
 
-    with pytest.raises(RuntimeError, match="Database unavailable"):
+    with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
         asyncio.run(service.execute(make_request()))
 
-    assert lifecycle.finish_status is None
-    assert "finish" not in lifecycle.calls
+    assert exc_info.value is persistence_error
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+    assert lifecycle.finish_payload["code"] == "runtime_event_persistence_failed"
+    assert lifecycle.calls[-1] == "finish"
     assert runtime.stream.closed
 
 
@@ -627,3 +630,119 @@ def test_workspace_cleanup_failure_does_not_mask_startup_failure(application) ->
         for note in getattr(startup_error, "__notes__", [])
     )
     assert runtime.invocations == []
+
+
+def test_finalization_failure_does_not_mask_persistence_failure(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.OUTPUT)]
+
+    persistence_error = RuntimeError("Database unavailable.")
+    finish_error = OSError("Finalization failed.")
+
+    lifecycle.persistence_error = persistence_error
+    lifecycle.finish = lambda *args, **kwargs: (_ for _ in ()).throw(finish_error)
+
+    with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
+        asyncio.run(service.execute(make_request()))
+
+    assert exc_info.value is persistence_error
+    assert any(
+        "Finalization failed" in note
+        for note in getattr(persistence_error, "__notes__", [])
+    )
+    assert runtime.stream.closed
+
+
+def test_stream_close_failure_does_not_mask_persistence_failure(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.OUTPUT)]
+
+    persistence_error = RuntimeError("Database unavailable.")
+    close_error = OSError("Stream close failed.")
+    lifecycle.persistence_error = persistence_error
+
+    original_execute = runtime.execute
+
+    def execute_with_close_failure(invocation):
+        stream = original_execute(invocation)
+
+        async def failing_aclose():
+            stream.closed = True
+            raise close_error
+
+        stream.aclose = failing_aclose
+        return stream
+
+    runtime.execute = execute_with_close_failure
+
+    with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
+        asyncio.run(service.execute(make_request()))
+
+    assert exc_info.value is persistence_error
+    assert any(
+        "Stream close failed" in note
+        for note in getattr(persistence_error, "__notes__", [])
+    )
+    assert lifecycle.finish_status == AttemptStatus.FAILED
+
+
+def test_cancellation_during_stream_close_finishes_as_cancelled(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.OUTPUT)]
+
+    original_execute = runtime.execute
+
+    def execute_with_cancelled_close(invocation):
+        stream = original_execute(invocation)
+
+        async def cancelled_aclose():
+            stream.closed = True
+            raise asyncio.CancelledError
+
+        stream.aclose = cancelled_aclose
+        return stream
+
+    runtime.execute = execute_with_cancelled_close
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.CANCELLED
+    assert lifecycle.finish_payload["code"] == "execution_cancelled"
+    assert runtime.stream is not None
+    assert runtime.stream.closed
+
+
+def test_cancellation_during_stream_close_preserves_terminal_outcome(
+    application,
+) -> None:
+    service, _, _, lifecycle, runtime = application
+    runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
+
+    original_execute = runtime.execute
+
+    def execute_with_cancelled_close(invocation):
+        stream = original_execute(invocation)
+
+        async def cancelled_aclose():
+            stream.closed = True
+            raise asyncio.CancelledError
+
+        stream.aclose = cancelled_aclose
+        return stream
+
+    runtime.execute = execute_with_cancelled_close
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.execute(make_request()))
+
+    assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
+    assert lifecycle.finish_payload == runtime.events[0].payload
+    assert runtime.stream is not None
+    assert runtime.stream.closed
