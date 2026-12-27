@@ -15,12 +15,17 @@ class SQLiteUnitOfWork:
         self._database = database
 
     @contextmanager
-    def __call__(self) -> Iterator[Connection]:
+    def __call__(self, *, write: bool = False) -> Iterator[Connection]:
         """Commit on success, roll back on failure, and clear connection binding."""
-        with self._database.engine.begin() as connection:
-            token = self._database.connection_provider.bind(connection)
+        with self._database.engine.connect() as connection:
+            connection = connection.execution_options(
+                sqlite_begin_mode="IMMEDIATE" if write else "DEFERRED"
+            )
 
-            try:
-                yield connection
-            finally:
-                self._database.connection_provider.reset(token)
+            with connection.begin():
+                token = self._database.connection_provider.bind(connection)
+
+                try:
+                    yield connection
+                finally:
+                    self._database.connection_provider.reset(token)

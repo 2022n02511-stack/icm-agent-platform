@@ -173,3 +173,40 @@ def test_connection_provider_is_isolated_between_threads(database):
             executor.submit(read_connection).result()
 
         assert provider.connection.in_transaction()
+
+
+def test_immediate_unit_of_work_acquires_write_reservation(database):
+    """An immediate transaction reserves the SQLite writer slot at entry."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered = Event()
+    release = Event()
+
+    def hold_write_transaction():
+        with SQLiteUnitOfWork(database)(write=True):
+            entered.set()
+            assert release.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(hold_write_transaction)
+
+        try:
+            assert entered.wait(timeout=5)
+
+            # A second immediate transaction must wait for the first writer.
+            second_entered = Event()
+
+            def enter_second_transaction():
+                with SQLiteUnitOfWork(database)(write=True):
+                    second_entered.set()
+
+            second_future = executor.submit(enter_second_transaction)
+            assert not second_entered.wait(timeout=0.2)
+
+            release.set()
+            second_future.result(timeout=5)
+            assert second_entered.is_set()
+        finally:
+            release.set()
+            future.result(timeout=5)

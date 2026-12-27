@@ -532,3 +532,86 @@ def test_create_and_start_rolls_back_on_persistence_failure(
     assert persisted_execution is None
     assert persisted_attempts == []
     assert persisted_events == []
+
+
+def test_concurrent_recovery_allows_exactly_one_attempt(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """Concurrent recovery calls cannot both recover the same attempt."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    execution_id = ExecutionId("execution-concurrent-recovery")
+    first_attempt_id = ExecutionAttemptId("attempt-concurrent-first")
+    base_time = datetime(2026, 12, 25, tzinfo=UTC)
+
+    service.create(execution_id, execution_request, base_time)
+    service.attach_initial_attempt(
+        execution_id,
+        first_attempt_id,
+        base_time + timedelta(seconds=1),
+    )
+    service.start(
+        execution_id,
+        EventId("event-concurrent-started"),
+        base_time + timedelta(seconds=2),
+    )
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-concurrent-interrupted"),
+        base_time + timedelta(seconds=3),
+    )
+
+    barrier = Barrier(2)
+
+    def recover(attempt_number: int):
+        attempt_id = ExecutionAttemptId(f"attempt-concurrent-{attempt_number}")
+        barrier.wait()
+
+        try:
+            service.recover_and_start(
+                execution_id,
+                first_attempt_id,
+                attempt_id,
+                EventId(f"event-concurrent-recovered-{attempt_number}"),
+                base_time + timedelta(seconds=4),
+                base_time + timedelta(seconds=5),
+            )
+            return "success", attempt_id
+        except ValueError as error:
+            return "rejected", error
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(recover, attempt_number) for attempt_number in (1, 2)
+        ]
+        outcomes = [future.result() for future in futures]
+
+    assert sorted(outcome[0] for outcome in outcomes) == [
+        "rejected",
+        "success",
+    ]
+
+    execution_repository, attempt_repository, event_repository = repositories
+
+    with SQLiteUnitOfWork(database)():
+        persisted_execution = execution_repository.get(execution_id)
+        persisted_attempts = attempt_repository.list_by_execution(execution_id)
+        persisted_events = event_repository.list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.status == ExecutionStatus.RUNNING
+    assert persisted_execution.current_attempt_id in {
+        outcome[1] for outcome in outcomes if outcome[0] == "success"
+    }
+    assert len(persisted_attempts) == 2
+    assert (
+        sum(attempt.status == AttemptStatus.RUNNING for attempt in persisted_attempts)
+        == 1
+    )
+    assert len(persisted_events) == 3
+    assert persisted_events[-1].event_type == ExecutionEventType.ATTEMPT_STARTED

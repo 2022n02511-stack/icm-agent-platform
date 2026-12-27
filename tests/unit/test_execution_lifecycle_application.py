@@ -106,7 +106,7 @@ class InMemoryUnitOfWork:
         self.rollbacks = 0
 
     @contextmanager
-    def __call__(self) -> Iterator[None]:
+    def __call__(self, *, write: bool = False) -> Iterator[None]:
         execution_snapshot = self.executions.items.copy()
         attempt_snapshot = self.attempts.items.copy()
         event_snapshot = self.events.items.copy()

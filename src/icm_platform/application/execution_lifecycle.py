@@ -79,8 +79,11 @@ class ExecutionEventRepository(Protocol):
 class UnitOfWork(Protocol):
     """Transaction boundary for atomic application operations."""
 
-    def __call__(self) -> AbstractContextManager[None]:
-        """Return a transaction context manager."""
+    def __call__(
+        self,
+        *,
+        write: bool = False,
+    ) -> AbstractContextManager[None]: ...
 
 
 class ExecutionLifecycleApplicationService:
@@ -135,7 +138,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> Execution:
         """Create and persist a pending execution."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._coordinator.create(
                 execution_id=execution_id,
                 request=request,
@@ -154,7 +157,7 @@ class ExecutionLifecycleApplicationService:
         started_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Create an execution and start its initial attempt atomically."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._coordinator.create(
                 execution_id=execution_id,
                 request=request,
@@ -191,7 +194,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Create and persist an execution's initial attempt."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
             self._coordinator.validate(execution, attempts)
@@ -240,7 +243,7 @@ class ExecutionLifecycleApplicationService:
         started_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Start the current attempt and persist its started event."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
@@ -262,7 +265,7 @@ class ExecutionLifecycleApplicationService:
         payload: FrozenObject | None = None,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Finish the current attempt and persist its terminal event."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
@@ -297,7 +300,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Recover an interrupted execution with a new persisted attempt."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
             self._validate_event_history(execution_id, attempts)
@@ -328,7 +331,7 @@ class ExecutionLifecycleApplicationService:
         started_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Recover an interrupted execution and start its new attempt atomically."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
@@ -400,7 +403,7 @@ class ExecutionLifecycleApplicationService:
                 f"Runtime cannot emit lifecycle event: {runtime_event.event_type.value}"
             )
 
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
