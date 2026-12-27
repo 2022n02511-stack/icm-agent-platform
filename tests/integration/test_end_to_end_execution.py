@@ -128,6 +128,20 @@ class FakeModel:
         self.close_calls += 1
 
 
+class FailingFakeModel:
+    """Model that fails during inference for integration testing."""
+
+    def __init__(self) -> None:
+        self.close_calls = 0
+
+    async def generate(self, *, system_prompt: str, user_prompt: str) -> str:
+        del system_prompt, user_prompt
+        raise RuntimeError("Simulated model inference failure")
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
+
+
 class FakeModelResolver:
     """Return a deterministic model for any pinned model snapshot."""
 
@@ -630,5 +644,73 @@ def test_executes_and_persists_complete_langgraph_execution(
             assert persisted_events[-1].event_type is (
                 ExecutionEventType.ATTEMPT_SUCCEEDED
             )
+
+    # A model failure must propagate through the complete execution pipeline.
+    failing_model = FailingFakeModel()
+    failing_resolver = FakeModelResolver(failing_model)
+
+    failing_adapter = LangGraphRuntimeAdapter(
+        runtime_id=runtime_id,
+        graph_factory=DefaultLangGraphFactory(failing_resolver),
+    )
+
+    failing_destinations = RecordingWorkspaceDestinations(
+        tmp_path / "failing-executions"
+    )
+
+    failing_orchestration = ExecutionOrchestrationApplicationService(
+        execution_preparation=execution_preparation,
+        workspace_preparation=workspace_preparation,
+        lifecycle=lifecycle,
+        runtime_execution=RuntimeExecutionApplicationService(failing_adapter),
+        workspace_destinations=failing_destinations,
+        execution_id_factory=lambda: ExecutionId("execution-failing"),
+        attempt_id_factory=lambda: ExecutionAttemptId("attempt-failing"),
+        event_id_factory=iter(
+            (
+                EventId("event-failing-start"),
+                EventId("event-failing-terminal"),
+            )
+        ).__next__,
+        clock=lambda: CREATED_AT,
+    )
+
+    failing_result = asyncio.run(failing_orchestration.execute(request))
+
+    assert failing_result.execution.status is ExecutionStatus.FAILED
+    assert failing_result.attempt.status is AttemptStatus.FAILED
+    assert failing_result.cleanup_exception_type is None
+
+    # The model resource was closed despite inference failure.
+    assert failing_model.close_calls == 1
+
+    # The prepared workspace remains available for failure investigation.
+    failing_workspace = failing_destinations.destinations[failing_result.execution.id]
+    assert failing_workspace.is_dir()
+    assert (failing_workspace / "CLAUDE.md").is_file()
+    assert (failing_workspace / "CONTEXT.md").is_file()
+
+    # Verify persisted execution, attempt, and terminal event.
+    with unit_of_work():
+        persisted_execution = execution_repository.get(failing_result.execution.id)
+        persisted_attempts = attempt_repository.list_by_execution(
+            failing_result.execution.id
+        )
+        persisted_events = event_repository.list_by_execution(
+            failing_result.execution.id
+        )
+
+    assert persisted_execution is not None
+    assert persisted_execution.status is ExecutionStatus.FAILED
+    assert persisted_execution.current_attempt_id == failing_result.attempt.id
+
+    assert len(persisted_attempts) == 1
+    assert persisted_attempts[0].status is AttemptStatus.FAILED
+
+    assert [event.sequence for event in persisted_events] == [1, 2]
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_FAILED,
+    ]
 
     database.close()
