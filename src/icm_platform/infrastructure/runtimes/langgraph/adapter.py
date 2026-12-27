@@ -94,14 +94,24 @@ class LangGraphRuntimeAdapter:
 
         graph = self._graph_factory.build(invocation)
 
-        return PreparedExecution(
-            execution_id=invocation.execution_id,
-            runtime_id=self._runtime_id,
-            handle=_LangGraphHandle(
-                graph=graph,
-                invocation=invocation,
-            ),
-        )
+        try:
+            return PreparedExecution(
+                execution_id=invocation.execution_id,
+                runtime_id=self._runtime_id,
+                handle=_LangGraphHandle(
+                    graph=graph,
+                    invocation=invocation,
+                ),
+            )
+        except BaseException as preparation_error:
+            try:
+                await graph.aclose()
+            except BaseException as cleanup_error:
+                preparation_error.add_note(
+                    "Graph cleanup after preparation failure also failed: "
+                    f"{type(cleanup_error).__name__}"
+                )
+            raise
 
     def execute(
         self,

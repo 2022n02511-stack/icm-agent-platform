@@ -35,6 +35,10 @@ class FakeGraph:
         self.chunks = chunks
         self.error = error
         self.received_input: Mapping[str, object] | None = None
+        self.close_calls = 0
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
 
     async def astream(
         self,
@@ -250,3 +254,32 @@ def test_cleanup_is_safe_for_prepared_execution(
     )
 
     asyncio.run(adapter.cleanup(prepared))
+
+
+def test_prepare_closes_graph_if_prepared_execution_construction_fails(
+    runtime_id: RuntimeId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import icm_platform.infrastructure.runtimes.langgraph.adapter as adapter_module
+
+    graph = FakeGraph()
+    adapter = LangGraphRuntimeAdapter(runtime_id, FakeGraphFactory(graph))
+    original_error = RuntimeError("Prepared execution construction failed.")
+
+    def fail_construction(**kwargs: object) -> None:
+        raise original_error
+
+    monkeypatch.setattr(
+        adapter_module,
+        "PreparedExecution",
+        fail_construction,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Prepared execution construction failed",
+    ) as exc_info:
+        asyncio.run(adapter.prepare(make_invocation(runtime_id)))
+
+    assert exc_info.value is original_error
+    assert graph.close_calls == 1
