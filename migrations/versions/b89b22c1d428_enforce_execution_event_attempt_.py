@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = 'b89b22c1d428'
+revision: str = "b89b22c1d428"
 down_revision: str | Sequence[str] | None = "3c8f2a91d6b4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
