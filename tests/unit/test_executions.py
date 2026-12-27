@@ -25,6 +25,7 @@ def make_request(**overrides: object) -> ExecutionRequest:
         "agent_revision_id": "agent-revision-1",
         "task_revision_id": "task-revision-1",
         "runtime_id": "langgraph",
+        "runtime_revision_id": "runtime-revision-1",
         "model_config_snapshot_id": "model-config-1",
         "workspace_capture": {"snapshot_id": "snapshot-1"},
         "input": {
@@ -93,6 +94,7 @@ def test_execution_request_preserves_context() -> None:
     assert request.runtime_id == "langgraph"
     assert request.model_config_snapshot_id == "model-config-1"
     assert request.workspace_capture.snapshot_id == "snapshot-1"
+    assert request.runtime_revision_id == "runtime-revision-1"
 
 
 def test_execution_request_input_is_deeply_immutable() -> None:
@@ -225,6 +227,7 @@ def test_execution_request_accepts_non_dict_mapping() -> None:
 def test_execution_attempt_rejects_start_before_creation() -> None:
     with pytest.raises(ValidationError, match="before it was created"):
         make_attempt(
+            status=AttemptStatus.RUNNING,
             started_at=datetime(2026, 12, 24, tzinfo=UTC),
         )
 
@@ -232,6 +235,8 @@ def test_execution_attempt_rejects_start_before_creation() -> None:
 def test_execution_attempt_rejects_finish_before_creation() -> None:
     with pytest.raises(ValidationError, match="before it was created"):
         make_attempt(
+            status=AttemptStatus.SUCCEEDED,
+            started_at=datetime(2026, 12, 23, tzinfo=UTC),
             finished_at=datetime(2026, 12, 24, tzinfo=UTC),
         )
 
@@ -239,6 +244,7 @@ def test_execution_attempt_rejects_finish_before_creation() -> None:
 def test_execution_attempt_rejects_finish_before_start() -> None:
     with pytest.raises(ValidationError, match="before it was started"):
         make_attempt(
+            status=AttemptStatus.SUCCEEDED,
             started_at=datetime(2026, 12, 26, tzinfo=UTC),
             finished_at=datetime(2026, 12, 25, tzinfo=UTC),
         )
@@ -273,3 +279,50 @@ def test_execution_request_policy_is_immutable() -> None:
 
     with pytest.raises(ValidationError):
         request.policy.max_retries = 5  # type: ignore[misc]
+
+
+def test_execution_request_requires_runtime_revision_id() -> None:
+    values: dict[str, object] = {
+        "agent_revision_id": "agent-revision-1",
+        "task_revision_id": "task-revision-1",
+        "runtime_id": "langgraph",
+        "model_config_snapshot_id": "model-config-1",
+        "workspace_capture": {"snapshot_id": "snapshot-1"},
+        "input": {},
+    }
+
+    with pytest.raises(ValidationError):
+        ExecutionRequest.model_validate(values)
+
+
+def test_execution_request_stage_path_defaults_to_none() -> None:
+    request = make_request()
+
+    assert request.stage_path is None
+
+
+def test_execution_request_accepts_icm_stage_path() -> None:
+    request = make_request(stage_path="stages/02-script")
+
+    assert request.stage_path == "stages/02-script"
+
+
+@pytest.mark.parametrize(
+    "stage_path",
+    [
+        "",
+        " ",
+        "/stages/02-script",
+        "../stages/02-script",
+        "stages/../outside",
+        "stages/",
+        "stages/02-script/output",
+        "other/02-script",
+        r"stages\02-script",
+    ],
+)
+def test_execution_request_rejects_invalid_stage_paths(
+    stage_path: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        make_request(stage_path=stage_path)

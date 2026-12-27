@@ -42,6 +42,7 @@ class SQLiteExecutionRepository:
                     "agent_revision_id": str(execution.request.agent_revision_id),
                     "task_revision_id": str(execution.request.task_revision_id),
                     "runtime_id": str(execution.request.runtime_id),
+                    "runtime_revision_id": str(execution.request.runtime_revision_id),
                     "model_config_snapshot_id": str(
                         execution.request.model_config_snapshot_id
                     ),
@@ -61,6 +62,7 @@ class SQLiteExecutionRepository:
                         "metadata": thaw_json(execution.request.policy.metadata),
                     },
                     "input": thaw_json(execution.request.input),
+                    "stage_path": execution.request.stage_path,
                 },
                 separators=(",", ":"),
                 sort_keys=True,

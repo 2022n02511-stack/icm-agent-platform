@@ -38,7 +38,7 @@ def database(tmp_path):
                 request="{}",
                 created_at=CREATED_AT.isoformat(),
                 status="succeeded",
-                current_attempt_id="attempt-1",
+                current_attempt_id=None,
             )
         )
         connection.execute(
@@ -52,6 +52,11 @@ def database(tmp_path):
                 finished_at=CREATED_AT.isoformat(),
                 recovered_from_attempt_id=None,
             )
+        )
+        connection.execute(
+            executions.update()
+            .where(executions.c.id == "execution-1")
+            .values(current_attempt_id="attempt-1")
         )
 
     yield db

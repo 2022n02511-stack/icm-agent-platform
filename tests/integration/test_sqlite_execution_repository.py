@@ -16,12 +16,16 @@ from icm_platform.domain.primitives import (
     ExecutionId,
     ModelConfigSnapshotId,
     RuntimeId,
+    RuntimeRevisionId,
     TaskRevisionId,
 )
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories.executions import (
     SQLiteExecutionRepository,
+)
+from icm_platform.infrastructure.persistence.tables.executions import (
+    execution_attempts,
 )
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
@@ -48,11 +52,13 @@ def execution():
         agent_revision_id=AgentRevisionId("agent-revision-1"),
         task_revision_id=TaskRevisionId("task-revision-1"),
         runtime_id=RuntimeId("runtime-1"),
+        runtime_revision_id=RuntimeRevisionId("runtime-revision-1"),
         model_config_snapshot_id=ModelConfigSnapshotId("model-config-1"),
         workspace_capture=WorkspaceCapture(
             failure_reason="Workspace snapshot unavailable."
         ),
         input={"prompt": "Hello", "settings": {"temperature": 0.2}},
+        stage_path="stages/02-script",
     )
 
     return Execution(
@@ -93,6 +99,19 @@ def test_save_updates_existing_execution(database, repository, execution):
 
     with SQLiteUnitOfWork(database)():
         repository.save(execution)
+
+    with database.engine.begin() as connection:
+        connection.execute(
+            execution_attempts.insert().values(
+                id="attempt-1",
+                execution_id=execution.id,
+                attempt_number=1,
+                status="pending",
+                created_at=execution.created_at.isoformat(),
+            )
+        )
+
+    with SQLiteUnitOfWork(database)():
         repository.save(updated)
 
     with SQLiteUnitOfWork(database)():

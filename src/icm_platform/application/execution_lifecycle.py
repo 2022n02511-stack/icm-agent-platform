@@ -17,12 +17,26 @@ from icm_platform.domain.executions import (
     Execution,
     ExecutionAttempt,
     ExecutionRequest,
+    ExecutionStatus,
 )
 from icm_platform.domain.primitives import (
     EventId,
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+)
+from icm_platform.domain.runtimes import RuntimeEvent
+
+_RUNTIME_ACTIVITY_EVENT_TYPES = frozenset(
+    {
+        ExecutionEventType.OUTPUT,
+        ExecutionEventType.TOOL_CALL,
+        ExecutionEventType.TOOL_RESULT,
+        ExecutionEventType.CHECKPOINT_CREATED,
+        ExecutionEventType.HUMAN_APPROVAL_REQUESTED,
+        ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
+        ExecutionEventType.ARTIFACT_CREATED,
+    }
 )
 
 
@@ -65,8 +79,11 @@ class ExecutionEventRepository(Protocol):
 class UnitOfWork(Protocol):
     """Transaction boundary for atomic application operations."""
 
-    def __call__(self) -> AbstractContextManager[None]:
-        """Return a transaction context manager."""
+    def __call__(
+        self,
+        *,
+        write: bool = False,
+    ) -> AbstractContextManager[None]: ...
 
 
 class ExecutionLifecycleApplicationService:
@@ -88,6 +105,32 @@ class ExecutionLifecycleApplicationService:
         self._coordinator = coordinator or ExecutionLifecycleCoordinator()
         self._event_service = event_service or ExecutionEventService()
 
+    def get_execution(self, execution_id: ExecutionId) -> Execution:
+        """Retrieve an execution by its stable identifier."""
+        with self._unit_of_work():
+            return self._get_execution(execution_id)
+
+    def validate_recovery(
+        self,
+        execution_id: ExecutionId,
+        interrupted_attempt_id: ExecutionAttemptId,
+        new_attempt_id: ExecutionAttemptId,
+        created_at: datetime,
+    ) -> None:
+        """Validate recovery eligibility without persisting a new attempt."""
+        with self._unit_of_work():
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+            self._validate_event_history(execution_id, attempts)
+
+            self._coordinator.recover(
+                execution,
+                attempts,
+                interrupted_attempt_id,
+                new_attempt_id,
+                created_at,
+            )
+
     def create(
         self,
         execution_id: ExecutionId,
@@ -95,7 +138,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> Execution:
         """Create and persist a pending execution."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._coordinator.create(
                 execution_id=execution_id,
                 request=request,
@@ -104,6 +147,46 @@ class ExecutionLifecycleApplicationService:
             self._executions.save(execution)
             return execution
 
+    def create_and_start(
+        self,
+        execution_id: ExecutionId,
+        request: ExecutionRequest,
+        attempt_id: ExecutionAttemptId,
+        started_event_id: EventId,
+        created_at: datetime,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Create an execution and start its initial attempt atomically."""
+        with self._unit_of_work(write=True):
+            execution = self._coordinator.create(
+                execution_id=execution_id,
+                request=request,
+                created_at=created_at,
+            )
+            self._executions.save(execution)
+
+            attempts = self._attempts.list_by_execution(execution_id)
+            self._coordinator.validate(execution, attempts)
+
+            updated_execution, attempt = self._coordinator.attach_initial_attempt(
+                execution,
+                attempt_id,
+                created_at,
+            )
+
+            self._attempts.save(attempt)
+            self._executions.save(updated_execution)
+
+            updated_attempts = [*attempts, attempt]
+            self._validate_event_history(execution_id, updated_attempts)
+
+            return self._start_attempt(
+                updated_execution,
+                updated_attempts,
+                started_event_id,
+                started_at,
+            )
+
     def attach_initial_attempt(
         self,
         execution_id: ExecutionId,
@@ -111,7 +194,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Create and persist an execution's initial attempt."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
             self._coordinator.validate(execution, attempts)
@@ -119,9 +202,39 @@ class ExecutionLifecycleApplicationService:
             updated_execution, attempt = self._coordinator.attach_initial_attempt(
                 execution, attempt_id, created_at
             )
-            self._executions.save(updated_execution)
             self._attempts.save(attempt)
+            self._executions.save(updated_execution)
             return updated_execution, attempt
+
+    def _start_attempt(
+        self,
+        execution: Execution,
+        attempts: Sequence[ExecutionAttempt],
+        event_id: EventId,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Start an attempt and persist its lifecycle event."""
+        updated_execution, updated_attempt = self._coordinator.start(
+            execution,
+            attempts,
+            started_at,
+        )
+
+        draft = ExecutionEventDraft(
+            id=event_id,
+            execution_id=updated_execution.id,
+            attempt_id=updated_attempt.id,
+            event_type=ExecutionEventType.ATTEMPT_STARTED,
+            timestamp=started_at,
+            payload=FrozenObject(()),
+        )
+        event = self._build_event(updated_attempt, draft)
+
+        self._attempts.save(updated_attempt)
+        self._executions.save(updated_execution)
+        self._events.save(event)
+
+        return updated_execution, updated_attempt
 
     def start(
         self,
@@ -130,31 +243,18 @@ class ExecutionLifecycleApplicationService:
         started_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Start the current attempt and persist its started event."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
             self._validate_event_history(execution_id, attempts)
 
-            updated_execution, updated_attempt = self._coordinator.start(
+            return self._start_attempt(
                 execution,
                 attempts,
+                event_id,
                 started_at,
             )
-
-            draft = ExecutionEventDraft(
-                id=event_id,
-                execution_id=execution_id,
-                attempt_id=updated_attempt.id,
-                event_type=ExecutionEventType.ATTEMPT_STARTED,
-                timestamp=started_at,
-                payload=FrozenObject(()),
-            )
-            event = self._build_event(updated_attempt, draft)
-            self._executions.save(updated_execution)
-            self._attempts.save(updated_attempt)
-            self._events.save(event)
-            return updated_execution, updated_attempt
 
     def finish(
         self,
@@ -162,9 +262,10 @@ class ExecutionLifecycleApplicationService:
         status: AttemptStatus,
         event_id: EventId,
         finished_at: datetime,
+        payload: FrozenObject | None = None,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Finish the current attempt and persist its terminal event."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
 
@@ -183,7 +284,7 @@ class ExecutionLifecycleApplicationService:
                 attempt_id=updated_attempt.id,
                 event_type=self._terminal_event_type(status),
                 timestamp=finished_at,
-                payload=FrozenObject(()),
+                payload=payload if payload is not None else FrozenObject(()),
             )
             event = self._build_event(updated_attempt, draft)
             self._executions.save(updated_execution)
@@ -199,7 +300,7 @@ class ExecutionLifecycleApplicationService:
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
         """Recover an interrupted execution with a new persisted attempt."""
-        with self._unit_of_work():
+        with self._unit_of_work(write=True):
             execution = self._get_execution(execution_id)
             attempts = self._attempts.list_by_execution(execution_id)
             self._validate_event_history(execution_id, attempts)
@@ -212,13 +313,47 @@ class ExecutionLifecycleApplicationService:
                 created_at,
             )
 
-            self._executions.save(updated_execution)
             self._attempts.save(recovered_attempt)
-
+            self._executions.save(updated_execution)
             updated_attempts = [*attempts, recovered_attempt]
+
             self._validate_event_history(execution_id, updated_attempts)
 
             return updated_execution, recovered_attempt
+
+    def recover_and_start(
+        self,
+        execution_id: ExecutionId,
+        interrupted_attempt_id: ExecutionAttemptId,
+        new_attempt_id: ExecutionAttemptId,
+        started_event_id: EventId,
+        created_at: datetime,
+        started_at: datetime,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Recover an interrupted execution and start its new attempt atomically."""
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            recovered_execution, recovered_attempt = self._coordinator.recover(
+                execution,
+                attempts,
+                interrupted_attempt_id,
+                new_attempt_id,
+                created_at,
+            )
+
+            recovered_attempts = [*attempts, recovered_attempt]
+            self._validate_event_history(execution_id, recovered_attempts)
+
+            return self._start_attempt(
+                recovered_execution,
+                recovered_attempts,
+                started_event_id,
+                started_at,
+            )
 
     def _get_execution(self, execution_id: ExecutionId) -> Execution:
         execution = self._executions.get(execution_id)
@@ -254,3 +389,52 @@ class ExecutionLifecycleApplicationService:
             raise ValueError(
                 f"Unsupported terminal attempt status: {status.value}"
             ) from exc
+
+    def record_runtime_event(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> ExecutionEvent:
+        """Persist one activity event from the current running attempt."""
+        if runtime_event.event_type not in _RUNTIME_ACTIVITY_EVENT_TYPES:
+            raise ValueError(
+                f"Runtime cannot emit lifecycle event: {runtime_event.event_type.value}"
+            )
+
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            if execution.status != ExecutionStatus.RUNNING:
+                raise ValueError("Cannot record events for a non-running execution.")
+
+            if execution.current_attempt_id != attempt_id:
+                raise ValueError(
+                    "Runtime event does not belong to the current attempt."
+                )
+
+            attempt = next(
+                (item for item in attempts if item.id == attempt_id),
+                None,
+            )
+            if attempt is None:
+                raise ValueError("Current execution attempt was not found.")
+
+            if attempt.status != AttemptStatus.RUNNING:
+                raise ValueError("Cannot record events for a non-running attempt.")
+
+            draft = ExecutionEventDraft(
+                id=event_id,
+                execution_id=execution_id,
+                attempt_id=attempt_id,
+                event_type=runtime_event.event_type,
+                timestamp=runtime_event.timestamp,
+                payload=runtime_event.payload,
+            )
+            event = self._build_event(attempt, draft)
+            self._events.save(event)
+            return event

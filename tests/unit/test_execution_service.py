@@ -23,6 +23,7 @@ def make_request() -> ExecutionRequest:
         agent_revision_id="agent-revision-1",
         task_revision_id="task-revision-1",
         runtime_id="langgraph",
+        runtime_revision_id="runtime-revision-1",
         model_config_snapshot_id="model-config-1",
         workspace_capture={"snapshot_id": "snapshot-1"},
         input={"topic": "agent platforms"},
@@ -48,6 +49,19 @@ def make_attempt(**overrides: object) -> ExecutionAttempt:
         "created_at": CREATED_AT,
     }
     values.update(overrides)
+
+    status = values["status"]
+    if status == AttemptStatus.RUNNING:
+        values.setdefault("started_at", CREATED_AT)
+    elif status in {
+        AttemptStatus.SUCCEEDED,
+        AttemptStatus.FAILED,
+        AttemptStatus.CANCELLED,
+        AttemptStatus.INTERRUPTED,
+    }:
+        values.setdefault("started_at", CREATED_AT)
+        values.setdefault("finished_at", CREATED_AT)
+
     return ExecutionAttempt.model_validate(values)
 
 

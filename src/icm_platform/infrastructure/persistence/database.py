@@ -58,8 +58,15 @@ class SQLiteDatabase:
 
     @staticmethod
     def _begin_transaction(connection: Connection) -> None:
-        """Explicitly begin transactions, including transactions containing DDL."""
-        connection.exec_driver_sql("BEGIN")
+        """Begin a transaction using its configured SQLite locking mode."""
+        mode = connection.get_execution_options().get(
+            "sqlite_begin_mode",
+            "DEFERRED",
+        )
+        if mode not in {"DEFERRED", "IMMEDIATE"}:
+            raise ValueError(f"Unsupported SQLite transaction mode: {mode}")
+
+        connection.exec_driver_sql(f"BEGIN {mode}")
 
     @property
     def connection_provider(self) -> SQLiteConnectionProvider:
