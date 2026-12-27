@@ -74,6 +74,7 @@ class FakeFileMaterializer:
     def __init__(self) -> None:
         self.files: list[tuple[WorkspaceSnapshotFile, bytes]] | None = None
         self.destination: Path | None = None
+        self.cleanup_calls: list[Path] = []
 
     def materialize(
         self,
@@ -84,6 +85,9 @@ class FakeFileMaterializer:
         self.files = list(files)
         self.destination = destination
         return destination
+
+    def cleanup(self, destination: Path) -> None:
+        self.cleanup_calls.append(destination)
 
 
 @pytest.fixture
@@ -215,3 +219,14 @@ def test_supports_empty_snapshot(tmp_path: Path) -> None:
 
     assert result == tmp_path / "empty"
     assert materializer.files == []
+
+
+def test_cleanup_delegates_to_file_materializer(
+    dependencies,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "execution-workspace"
+
+    dependencies["service"].cleanup(destination)
+
+    assert dependencies["materializer"].cleanup_calls == [destination]

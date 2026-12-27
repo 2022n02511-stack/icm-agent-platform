@@ -170,3 +170,82 @@ def test_does_not_overwrite_destination_created_during_materialization(
 
     assert destination.is_dir()
     assert list(destination.iterdir()) == []
+
+
+def test_cleans_up_materialized_workspace(
+    materializer: FilesystemWorkspaceMaterializer,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "execution-1"
+    materializer.materialize(
+        [(make_file("CONTEXT.md"), b"context")],
+        destination,
+    )
+
+    materializer.cleanup(destination)
+
+    assert not destination.exists()
+    assert tmp_path.is_dir()
+
+
+def test_cleanup_of_already_removed_workspace_is_safe(
+    materializer: FilesystemWorkspaceMaterializer,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "execution-1"
+    materializer.materialize([], destination)
+    destination.rmdir()
+
+    materializer.cleanup(destination)
+
+    assert not destination.exists()
+
+
+def test_cleanup_rejects_symlink_destination(
+    materializer: FilesystemWorkspaceMaterializer,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "execution-1"
+    materializer.materialize([], destination)
+
+    actual = tmp_path / "actual"
+    actual.mkdir()
+    destination.rmdir()
+    destination.symlink_to(actual, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symlink"):
+        materializer.cleanup(destination)
+
+    assert actual.is_dir()
+
+
+def test_cleanup_rejects_regular_file(
+    materializer: FilesystemWorkspaceMaterializer,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "execution-1"
+    materializer.materialize([], destination)
+
+    destination.rmdir()
+    destination.write_text("not a workspace")
+
+    with pytest.raises(ValueError, match="directory"):
+        materializer.cleanup(destination)
+
+    assert destination.read_text() == "not a workspace"
+
+
+def test_cleanup_rejects_unowned_directory(
+    materializer: FilesystemWorkspaceMaterializer,
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "unowned-workspace"
+    destination.mkdir()
+    existing_file = destination / "important.txt"
+    existing_file.write_text("must remain untouched")
+
+    with pytest.raises(ValueError, match="not owned"):
+        materializer.cleanup(destination)
+
+    assert destination.is_dir()
+    assert existing_file.read_text() == "must remain untouched"

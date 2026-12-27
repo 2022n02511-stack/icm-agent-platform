@@ -70,7 +70,9 @@ class FakeMaterializer:
     def __init__(self, result: Path | None = None) -> None:
         self.result = result
         self.calls: list[tuple[WorkspaceSnapshot, Path]] = []
+        self.cleanup_calls: list[Path] = []
         self.error: Exception | None = None
+        self.cleanup_error: Exception | None = None
 
     def materialize(
         self,
@@ -84,11 +86,17 @@ class FakeMaterializer:
             return self.result
         return destination
 
+    def cleanup(self, destination: Path) -> None:
+        self.cleanup_calls.append(destination)
+        if self.cleanup_error is not None:
+            raise self.cleanup_error
+
 
 class FakeContextResolver:
     def __init__(self) -> None:
         self.calls: list[tuple[Path, str, Path | None]] = []
         self.result = WorkspaceContextPlan(resources=(), diagnostics=())
+        self.error: Exception | None = None
 
     def resolve(
         self,
@@ -97,6 +105,8 @@ class FakeContextResolver:
         methodology_root: Path | None = None,
     ) -> WorkspaceContextPlan:
         self.calls.append((workspace_root, stage, methodology_root))
+        if self.error is not None:
+            raise self.error
         return self.result
 
 
@@ -241,3 +251,45 @@ def test_never_resolves_context_against_original_workspace(
     assert original_workspace not in resolved_roots
     assert resolved_roots == [materialized_path]
     assert result.workspace_root != original_workspace
+
+
+def test_cleans_up_workspace_when_context_resolution_fails(
+    preparation_dependencies,
+    tmp_path: Path,
+) -> None:
+    service, context, _, materializer, resolver, materialized_path = (
+        preparation_dependencies
+    )
+    resolver.error = ValueError("context resolution failed")
+
+    with pytest.raises(ValueError, match="context resolution failed"):
+        service.prepare(
+            context,
+            stage_path="stages/01-research",
+            destination=tmp_path / "execution",
+        )
+
+    assert materializer.cleanup_calls == [materialized_path]
+
+
+def test_cleanup_failure_does_not_mask_context_resolution_failure(
+    preparation_dependencies,
+    tmp_path: Path,
+) -> None:
+    service, context, _, materializer, resolver, materialized_path = (
+        preparation_dependencies
+    )
+    original_error = ValueError("context resolution failed")
+    resolver.error = original_error
+    materializer.cleanup_error = OSError("workspace cleanup failed")
+
+    with pytest.raises(ValueError, match="context resolution failed") as exc_info:
+        service.prepare(
+            context,
+            stage_path="stages/01-research",
+            destination=tmp_path / "execution",
+        )
+
+    assert exc_info.value is original_error
+    assert materializer.cleanup_calls == [materialized_path]
+    assert any("workspace cleanup failed" in note for note in original_error.__notes__)

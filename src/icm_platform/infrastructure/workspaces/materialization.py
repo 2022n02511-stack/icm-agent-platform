@@ -15,6 +15,9 @@ from icm_platform.domain.workspaces import WorkspaceSnapshotFile
 class FilesystemWorkspaceMaterializer:
     """Safely materialize verified files into a new workspace directory."""
 
+    def __init__(self) -> None:
+        self._owned_workspaces: dict[Path, tuple[int, int]] = {}
+
     def materialize(
         self,
         files: Sequence[tuple[WorkspaceSnapshotFile, bytes]],
@@ -59,10 +62,37 @@ class FilesystemWorkspaceMaterializer:
                 )
 
             self._rename_noreplace(temporary_root, destination)
+            stat = destination.lstat()
+            self._owned_workspaces[destination] = (stat.st_dev, stat.st_ino)
             return destination
         except Exception:
             shutil.rmtree(temporary_root, ignore_errors=True)
             raise
+
+    def cleanup(self, destination: Path) -> None:
+        """Remove a workspace only if this materializer created it."""
+        destination = Path(destination)
+
+        if destination.is_symlink():
+            raise ValueError("Workspace cleanup destination cannot be a symlink.")
+
+        if not destination.exists():
+            self._owned_workspaces.pop(destination, None)
+            return
+
+        if not destination.is_dir():
+            raise ValueError("Workspace cleanup destination must be a directory.")
+
+        stat = destination.lstat()
+        identity = (stat.st_dev, stat.st_ino)
+
+        if self._owned_workspaces.get(destination) != identity:
+            raise ValueError(
+                "Workspace cleanup destination is not owned by this materializer."
+            )
+
+        shutil.rmtree(destination)
+        self._owned_workspaces.pop(destination, None)
 
     @staticmethod
     def _validate_manifest_paths(

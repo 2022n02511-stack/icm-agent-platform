@@ -83,6 +83,8 @@ class FakeWorkspacePreparation:
         self.calls = 0
         self.destination: Path | None = None
         self.result = cast(PreparedExecutionWorkspace, object())
+        self.cleanup_calls: list[PreparedExecutionWorkspace] = []
+        self.cleanup_error: Exception | None = None
 
     def prepare(
         self,
@@ -95,6 +97,11 @@ class FakeWorkspacePreparation:
         self.destination = destination
         return self.result
 
+    def cleanup(self, workspace: PreparedExecutionWorkspace) -> None:
+        self.cleanup_calls.append(workspace)
+        if self.cleanup_error is not None:
+            raise self.cleanup_error
+
 
 class FakeLifecycle:
     def __init__(self) -> None:
@@ -103,6 +110,7 @@ class FakeLifecycle:
         self.finish_status: AttemptStatus | None = None
         self.finish_payload = None
         self.persistence_error: Exception | None = None
+        self.startup_error: Exception | None = None
 
         self.execution = Execution(
             id=EXECUTION_ID,
@@ -231,6 +239,9 @@ class FakeLifecycle:
     ):
         self.calls.append("recover_and_start")
 
+        if self.startup_error is not None:
+            raise self.startup_error
+
         self.execution = self.execution.model_copy(
             update={
                 "status": ExecutionStatus.RUNNING,
@@ -258,6 +269,9 @@ class FakeLifecycle:
         started_at,
     ):
         self.calls.append("create_and_start")
+
+        if self.startup_error is not None:
+            raise self.startup_error
 
         self.execution = Execution(
             id=execution_id,
@@ -564,3 +578,52 @@ def test_recovery_preserves_original_request_and_input(application) -> None:
     assert invocation.resolved_context is preparation.result
     assert workspace.calls == 1
     assert lifecycle.execution.request == make_request()
+
+
+def test_initial_startup_failure_cleans_up_prepared_workspace(application) -> None:
+    service, _, workspace, lifecycle, runtime = application
+    error = RuntimeError("Initial lifecycle startup failed.")
+    lifecycle.startup_error = error
+
+    with pytest.raises(RuntimeError, match="Initial lifecycle startup failed"):
+        asyncio.run(service.execute(make_request()))
+
+    assert workspace.cleanup_calls == [workspace.result]
+    assert runtime.invocations == []
+
+
+def test_recovery_startup_failure_cleans_up_prepared_workspace(application) -> None:
+    service, _, workspace, lifecycle, runtime = application
+    lifecycle.execution = lifecycle.execution.model_copy(
+        update={"status": ExecutionStatus.INTERRUPTED}
+    )
+    lifecycle.attempt = lifecycle.attempt.model_copy(
+        update={
+            "status": AttemptStatus.INTERRUPTED,
+            "finished_at": CREATED_AT,
+        }
+    )
+    lifecycle.startup_error = RuntimeError("Recovery startup failed.")
+
+    with pytest.raises(RuntimeError, match="Recovery startup failed"):
+        asyncio.run(service.recover(EXECUTION_ID, ATTEMPT_ID))
+
+    assert workspace.cleanup_calls == [workspace.result]
+    assert runtime.invocations == []
+
+
+def test_workspace_cleanup_failure_does_not_mask_startup_failure(application) -> None:
+    service, _, workspace, lifecycle, runtime = application
+    startup_error = RuntimeError("Lifecycle startup failed.")
+    workspace.cleanup_error = OSError("Workspace cleanup failed.")
+    lifecycle.startup_error = startup_error
+
+    with pytest.raises(RuntimeError, match="Lifecycle startup failed") as exc_info:
+        asyncio.run(service.execute(make_request()))
+
+    assert exc_info.value is startup_error
+    assert any(
+        "Workspace cleanup failed" in note
+        for note in getattr(startup_error, "__notes__", [])
+    )
+    assert runtime.invocations == []

@@ -104,14 +104,24 @@ class ExecutionOrchestrationApplicationService:
             ),
         )
 
-        self._lifecycle.create_and_start(
-            execution_id,
-            request,
-            attempt_id,
-            self._event_id_factory(),
-            self._clock(),
-            self._clock(),
-        )
+        try:
+            self._lifecycle.create_and_start(
+                execution_id,
+                request,
+                attempt_id,
+                self._event_id_factory(),
+                self._clock(),
+                self._clock(),
+            )
+        except BaseException as startup_error:
+            try:
+                self._workspace_preparation.cleanup(workspace)
+            except Exception as cleanup_error:
+                startup_error.add_note(
+                    "Workspace cleanup also failed: "
+                    f"{type(cleanup_error).__name__}: {cleanup_error}"
+                )
+            raise
 
         invocation = RuntimeInvocation(
             execution_id=execution_id,
@@ -159,14 +169,24 @@ class ExecutionOrchestrationApplicationService:
 
         started_at = self._clock()
 
-        self._lifecycle.recover_and_start(
-            execution_id,
-            interrupted_attempt_id,
-            attempt_id,
-            self._event_id_factory(),
-            recovery_created_at,
-            started_at,
-        )
+        try:
+            self._lifecycle.recover_and_start(
+                execution_id,
+                interrupted_attempt_id,
+                attempt_id,
+                self._event_id_factory(),
+                recovery_created_at,
+                started_at,
+            )
+        except BaseException as startup_error:
+            try:
+                self._workspace_preparation.cleanup(workspace)
+            except Exception as cleanup_error:
+                startup_error.add_note(
+                    "Workspace cleanup also failed: "
+                    f"{type(cleanup_error).__name__}: {cleanup_error}"
+                )
+            raise
 
         invocation = RuntimeInvocation(
             execution_id=execution_id,

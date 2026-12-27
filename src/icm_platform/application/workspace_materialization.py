@@ -30,6 +30,9 @@ class WorkspaceFileMaterializer(Protocol):
     ) -> Path:
         """Materialize files and return the destination root."""
 
+    def cleanup(self, destination: Path) -> None:
+        """Remove a workspace previously created by this materializer."""
+
 
 class WorkspaceMaterializationApplicationService:
     """Materialize an immutable snapshot without accessing its source workspace."""
@@ -89,3 +92,7 @@ class WorkspaceMaterializationApplicationService:
             hasher.update(entry.size_bytes.to_bytes(8, byteorder="big"))
 
         return hasher.hexdigest()
+
+    def cleanup(self, destination: Path) -> None:
+        """Clean up a previously materialized workspace."""
+        self._file_materializer.cleanup(destination)

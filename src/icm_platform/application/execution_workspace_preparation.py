@@ -23,6 +23,8 @@ class WorkspaceMaterializer(Protocol):
         destination: Path,
     ) -> Path: ...
 
+    def cleanup(self, destination: Path) -> None: ...
+
 
 @dataclass(frozen=True, slots=True)
 class PreparedExecutionWorkspace:
@@ -61,11 +63,21 @@ class ExecutionWorkspacePreparationApplicationService:
             destination,
         )
 
-        context_plan = self._context_resolver.resolve(
-            workspace_root=workspace_root,
-            stage=stage,
-            methodology_root=methodology_root,
-        )
+        try:
+            context_plan = self._context_resolver.resolve(
+                workspace_root=workspace_root,
+                stage=stage,
+                methodology_root=methodology_root,
+            )
+        except BaseException as preparation_error:
+            try:
+                self._workspace_materializer.cleanup(workspace_root)
+            except Exception as cleanup_error:
+                preparation_error.add_note(
+                    "Workspace cleanup also failed: "
+                    f"{type(cleanup_error).__name__}: {cleanup_error}"
+                )
+            raise
 
         return PreparedExecutionWorkspace(
             workspace_root=workspace_root,
@@ -94,3 +106,7 @@ class ExecutionWorkspacePreparationApplicationService:
             raise ValueError("Stage path must be a canonical direct child of stages/.")
 
         return path.parts[1]
+
+    def cleanup(self, workspace: PreparedExecutionWorkspace) -> None:
+        """Clean up a prepared execution workspace."""
+        self._workspace_materializer.cleanup(workspace.workspace_root)
