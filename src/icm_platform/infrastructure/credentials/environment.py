@@ -24,8 +24,6 @@ class EnvironmentCredentialResolver:
         value = os.environ.get(variable_name)
 
         if value is None or not value.strip():
-            raise LookupError(
-                f"Credential environment variable is missing or empty: {variable_name}"
-            )
+            raise LookupError("Credential environment variable is missing or empty.")
 
         return value

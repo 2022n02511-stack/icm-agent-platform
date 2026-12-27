@@ -74,6 +74,7 @@ def make_invocation(tmp_path: Path) -> RuntimeInvocation:
                     scope="global",
                     reason="Root instructions",
                     source="test",
+                    permitted_root=workspace_root,
                 ),
             ),
             diagnostics=(),

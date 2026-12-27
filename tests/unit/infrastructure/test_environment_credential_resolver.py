@@ -53,3 +53,16 @@ def test_does_not_expose_secret_in_error_message() -> None:
         resolver.resolve("secret://private-secret-value")
 
     assert "private-secret-value" not in str(error.value)
+
+
+def test_missing_environment_variable_does_not_expose_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ICM_TEST_API_KEY", raising=False)
+
+    resolver = EnvironmentCredentialResolver()
+
+    with pytest.raises(LookupError) as error:
+        resolver.resolve("env://ICM_TEST_API_KEY")
+
+    assert "ICM_TEST_API_KEY" not in str(error.value)

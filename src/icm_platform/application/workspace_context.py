@@ -15,6 +15,7 @@ class ContextResource:
     scope: str
     reason: str
     source: str
+    permitted_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +101,11 @@ class WorkspaceContextResolver:
         if stage_context.resolve() not in discovery.stage_contexts:
             raise ValueError(f"Unknown stage: {stage}")
 
+        workspace_root = discovery.root.resolve()
+        resolved_methodology_root = (
+            methodology_root.resolve() if methodology_root is not None else None
+        )
+
         resources: list[ContextResource] = []
         diagnostics: list[ContextDiagnostic] = []
 
@@ -109,7 +115,16 @@ class WorkspaceContextResolver:
             (2, stage_context.resolve()),
         ):
             if path is not None:
-                resources.append(ContextResource(layer, path, "Full file", "", ""))
+                resources.append(
+                    ContextResource(
+                        layer,
+                        path,
+                        "Full file",
+                        "",
+                        "",
+                        permitted_root=workspace_root,
+                    )
+                )
 
         content = self._text.read_text(stage_context.resolve())
         rows, table_error, malformed_rows = self._input_rows(content)
@@ -192,7 +207,16 @@ class WorkspaceContextResolver:
                     ):
                         layer = 4
 
-                resources.append(ContextResource(layer, path, scope, reason, source))
+                resources.append(
+                    ContextResource(
+                        layer,
+                        path,
+                        scope,
+                        reason,
+                        source,
+                        permitted_root=permitted_root,
+                    )
+                )
 
         return WorkspaceContextPlan(
             resources=tuple(resources),

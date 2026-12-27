@@ -117,6 +117,8 @@ def test_generation_failure_does_not_expose_provider_error(
         )
 
     assert "private-api-key-value" not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__ is True
 
 
 def test_rejects_response_without_text(sdk_client: MagicMock) -> None:
@@ -189,3 +191,26 @@ def test_passes_custom_base_url_to_sdk(
 
     http_options = client_constructor.call_args.kwargs["http_options"]
     assert http_options.base_url == "https://example.invalid"
+
+
+def test_client_initialization_failure_does_not_expose_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "icm_platform.infrastructure.runtimes.langgraph.gemini.genai.Client",
+        MagicMock(side_effect=RuntimeError("private-api-key-value")),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Gemini client initialization failed",
+    ) as error:
+        GeminiLangGraphModel(
+            model_name="gemini-test",
+            api_key="test-secret",
+            parameters={},
+        )
+
+    assert "private-api-key-value" not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__ is True

@@ -49,10 +49,13 @@ class GeminiLangGraphModel:
         )
 
         self._model_name = model_name
-        self._client = genai.Client(
-            api_key=api_key,
-            http_options=http_options,
-        )
+        try:
+            self._client = genai.Client(
+                api_key=api_key,
+                http_options=http_options,
+            )
+        except Exception:
+            raise RuntimeError("Gemini client initialization failed.") from None
         self._config_values = config_values
 
     async def generate(
@@ -75,8 +78,8 @@ class GeminiLangGraphModel:
                 contents=user_prompt,
                 config=config,
             )
-        except Exception as exc:
-            raise RuntimeError("Gemini generation request failed.") from exc
+        except Exception:
+            raise RuntimeError("Gemini generation request failed.") from None
 
         if response.text is None:
             raise RuntimeError("Gemini returned no text response.")
