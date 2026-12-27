@@ -1,5 +1,7 @@
 """Tests for SQLite database transactions and unit of work."""
 
+import multiprocessing
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
@@ -9,6 +11,55 @@ from icm_platform.infrastructure.persistence.database import (
 from icm_platform.infrastructure.persistence.unit_of_work import (
     SQLiteUnitOfWork,
 )
+
+
+def _hold_sqlite_write_transaction(
+    database_path: str,
+    entered,
+    release,
+) -> None:
+    database = SQLiteDatabase(database_path)
+    try:
+        database.initialize()
+        with SQLiteUnitOfWork(database)(write=True):
+            entered.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError("Timed out waiting to release write transaction.")
+    finally:
+        database.close()
+
+
+def _enter_sqlite_write_transaction(
+    database_path: str,
+    attempting,
+    entered,
+) -> None:
+    database = SQLiteDatabase(database_path)
+    try:
+        database.initialize()
+        attempting.set()
+        with SQLiteUnitOfWork(database)(write=True):
+            entered.set()
+    finally:
+        database.close()
+
+
+def _crash_during_sqlite_write_transaction(
+    database_path: str,
+    entered,
+) -> None:
+    import os
+
+    database = SQLiteDatabase(database_path)
+    database.initialize()
+
+    with SQLiteUnitOfWork(database)(write=True) as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO crash_test (value) VALUES (?)",
+            ("uncommitted",),
+        )
+        entered.set()
+        os._exit(1)
 
 
 @pytest.fixture
@@ -210,3 +261,91 @@ def test_immediate_unit_of_work_acquires_write_reservation(database):
         finally:
             release.set()
             future.result(timeout=5)
+
+
+def test_immediate_unit_of_work_serializes_writers_across_processes(
+    tmp_path,
+):
+    """Separate processes serialize writes through SQLite file locking."""
+    context = multiprocessing.get_context("spawn")
+    database_path = tmp_path / "cross-process.db"
+
+    database = SQLiteDatabase(database_path)
+    database.initialize()
+    database.close()
+
+    first_entered = context.Event()
+    release_first = context.Event()
+    second_attempting = context.Event()
+    second_entered = context.Event()
+
+    first = context.Process(
+        target=_hold_sqlite_write_transaction,
+        args=(str(database_path), first_entered, release_first),
+    )
+    second = context.Process(
+        target=_enter_sqlite_write_transaction,
+        args=(str(database_path), second_attempting, second_entered),
+    )
+
+    first.start()
+    try:
+        assert first_entered.wait(timeout=10)
+
+        second.start()
+        assert second_attempting.wait(timeout=10)
+
+        # The second process must wait for the first process's writer lock.
+        assert not second_entered.wait(timeout=0.3)
+
+        release_first.set()
+
+        first.join(timeout=10)
+        second.join(timeout=10)
+
+        assert first.exitcode == 0
+        assert second.exitcode == 0
+        assert second_entered.is_set()
+    finally:
+        release_first.set()
+        first.join(timeout=10)
+        if second.is_alive():
+            second.terminate()
+            second.join(timeout=5)
+
+
+def test_sqlite_recovers_after_process_crashes_during_write(tmp_path):
+    """SQLite rolls back an uncommitted transaction after process death."""
+    context = multiprocessing.get_context("spawn")
+    database_path = tmp_path / "crash-recovery.db"
+
+    database = SQLiteDatabase(database_path)
+    database.initialize()
+
+    with SQLiteUnitOfWork(database)(write=True) as connection:
+        connection.exec_driver_sql("CREATE TABLE crash_test (value TEXT NOT NULL)")
+
+    database.close()
+
+    entered = context.Event()
+    process = context.Process(
+        target=_crash_during_sqlite_write_transaction,
+        args=(str(database_path), entered),
+    )
+
+    process.start()
+    assert entered.wait(timeout=10)
+    process.join(timeout=10)
+
+    assert process.exitcode == 1
+
+    recovered_database = SQLiteDatabase(database_path)
+    try:
+        recovered_database.initialize()
+
+        with recovered_database.connect() as connection:
+            rows = connection.exec_driver_sql("SELECT value FROM crash_test").fetchall()
+
+        assert rows == []
+    finally:
+        recovered_database.close()
