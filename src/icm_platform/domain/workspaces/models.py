@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from icm_platform.domain.primitives import (
     AgentId,
     Timestamp,
+    ValidatedIdentifier,
     WorkspaceId,
     WorkspaceSnapshotId,
 )
@@ -34,7 +35,7 @@ class Workspace(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: WorkspaceId
+    id: ValidatedIdentifier[WorkspaceId]
     created_at: Timestamp
     status: WorkspaceStatus = WorkspaceStatus.ACTIVE
 
@@ -45,8 +46,8 @@ class WorkspaceMembership(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str = Field(min_length=1)
-    workspace_id: WorkspaceId
-    agent_id: AgentId
+    workspace_id: ValidatedIdentifier[WorkspaceId]
+    agent_id: ValidatedIdentifier[AgentId]
     role: WorkspaceRole
     created_at: Timestamp
     updated_at: Timestamp
@@ -115,12 +116,12 @@ class WorkspaceSnapshot(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: WorkspaceSnapshotId
-    workspace_id: WorkspaceId
+    id: ValidatedIdentifier[WorkspaceSnapshotId]
+    workspace_id: ValidatedIdentifier[WorkspaceId]
     version: int = Field(gt=0)
     content_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     created_at: Timestamp
-    created_by: AgentId | None = None
+    created_by: ValidatedIdentifier[AgentId] | None = None
     files: tuple[WorkspaceSnapshotFile, ...] = ()
 
     @model_validator(mode="after")

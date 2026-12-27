@@ -16,6 +16,7 @@ from icm_platform.domain.primitives import (
     RuntimeId,
     RuntimeRevisionId,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -32,9 +33,9 @@ class Runtime(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: RuntimeId
+    id: ValidatedIdentifier[RuntimeId]
     created_at: Timestamp
-    current_revision_id: RuntimeRevisionId | None = None
+    current_revision_id: ValidatedIdentifier[RuntimeRevisionId] | None = None
     status: RuntimeStatus = RuntimeStatus.ACTIVE
 
 
@@ -43,8 +44,8 @@ class RuntimeRevision(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: RuntimeRevisionId
-    runtime_id: RuntimeId
+    id: ValidatedIdentifier[RuntimeRevisionId]
+    runtime_id: ValidatedIdentifier[RuntimeId]
     revision_number: int = Field(gt=0)
     adapter_name: str = Field(min_length=1)
     adapter_version: str = Field(min_length=1)
@@ -86,7 +87,7 @@ class RuntimeCapabilities(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    runtime_id: RuntimeId
+    runtime_id: ValidatedIdentifier[RuntimeId]
     adapter_version: str = Field(min_length=1)
     runtime_version: str | None = None
     streaming: bool = False

@@ -1,32 +1,34 @@
 """Strongly typed identifiers used throughout the domain."""
 
-from typing import Annotated, NewType
+from typing import Annotated, NewType, TypeVar
 
 from pydantic import StringConstraints
 
-Identifier = Annotated[
-    str,
+TIdentifier = TypeVar("TIdentifier", bound=str)
+
+ValidatedIdentifier = Annotated[
+    TIdentifier,
     StringConstraints(strip_whitespace=True, min_length=1),
 ]
 
-AgentId = NewType("AgentId", Identifier)
-AgentRevisionId = NewType("AgentRevisionId", Identifier)
+AgentId = NewType("AgentId", str)
+AgentRevisionId = NewType("AgentRevisionId", str)
 
-TaskId = NewType("TaskId", Identifier)
-TaskRevisionId = NewType("TaskRevisionId", Identifier)
+TaskId = NewType("TaskId", str)
+TaskRevisionId = NewType("TaskRevisionId", str)
 
-WorkspaceId = NewType("WorkspaceId", Identifier)
-WorkspaceSnapshotId = NewType("WorkspaceSnapshotId", Identifier)
+WorkspaceId = NewType("WorkspaceId", str)
+WorkspaceSnapshotId = NewType("WorkspaceSnapshotId", str)
 
-ExecutionId = NewType("ExecutionId", Identifier)
-ExecutionAttemptId = NewType("ExecutionAttemptId", Identifier)
-EventId = NewType("EventId", Identifier)
-CorrelationId = NewType("CorrelationId", Identifier)
-ArtifactId = NewType("ArtifactId", Identifier)
+ExecutionId = NewType("ExecutionId", str)
+ExecutionAttemptId = NewType("ExecutionAttemptId", str)
+EventId = NewType("EventId", str)
+CorrelationId = NewType("CorrelationId", str)
+ArtifactId = NewType("ArtifactId", str)
 
-RuntimeId = NewType("RuntimeId", Identifier)
-RuntimeRevisionId = NewType("RuntimeRevisionId", Identifier)
-ModelConfigSnapshotId = NewType("ModelConfigSnapshotId", Identifier)
-CheckpointId = NewType("CheckpointId", Identifier)
+RuntimeId = NewType("RuntimeId", str)
+RuntimeRevisionId = NewType("RuntimeRevisionId", str)
+ModelConfigSnapshotId = NewType("ModelConfigSnapshotId", str)
+CheckpointId = NewType("CheckpointId", str)
 
-ProviderId = NewType("ProviderId", Identifier)
+ProviderId = NewType("ProviderId", str)

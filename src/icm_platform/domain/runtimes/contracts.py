@@ -7,9 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.primitives import (
-    ExecutionId,
     FrozenObject,
-    RuntimeId,
     Timestamp,
     freeze_json,
 )
@@ -19,8 +17,8 @@ from icm_platform.domain.primitives import (
 class PreparedExecution:
     """Opaque prepared session owned by a runtime adapter."""
 
-    execution_id: ExecutionId
-    runtime_id: RuntimeId
+    execution_id: str
+    runtime_id: str
     handle: object
 
 

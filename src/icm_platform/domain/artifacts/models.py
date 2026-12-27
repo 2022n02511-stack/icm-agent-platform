@@ -16,6 +16,7 @@ from icm_platform.domain.primitives import (
     ExecutionId,
     FrozenObject,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -25,16 +26,16 @@ class Artifact(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: ArtifactId
-    execution_id: ExecutionId
-    attempt_id: ExecutionAttemptId
+    id: ValidatedIdentifier[ArtifactId]
+    execution_id: ValidatedIdentifier[ExecutionId]
+    attempt_id: ValidatedIdentifier[ExecutionAttemptId]
     name: str = Field(min_length=1)
     media_type: str = Field(min_length=1)
     content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     size_bytes: int = Field(ge=0)
     storage_ref: str = Field(min_length=1)
     created_at: Timestamp
-    supersedes_artifact_id: ArtifactId | None = None
+    supersedes_artifact_id: ValidatedIdentifier[ArtifactId] | None = None
     metadata: FrozenObject = Field(default_factory=lambda: FrozenObject(()))
 
     @field_validator("name", "media_type", "storage_ref")

@@ -24,6 +24,7 @@ from icm_platform.domain.primitives import (
     RuntimeRevisionId,
     TaskRevisionId,
     Timestamp,
+    ValidatedIdentifier,
     WorkspaceSnapshotId,
     freeze_json,
 )
@@ -56,7 +57,7 @@ class WorkspaceCapture(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    snapshot_id: WorkspaceSnapshotId | None = None
+    snapshot_id: ValidatedIdentifier[WorkspaceSnapshotId] | None = None
     failure_reason: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
@@ -94,11 +95,11 @@ class ExecutionRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    agent_revision_id: AgentRevisionId
-    task_revision_id: TaskRevisionId
-    runtime_id: RuntimeId
-    runtime_revision_id: RuntimeRevisionId
-    model_config_snapshot_id: ModelConfigSnapshotId
+    agent_revision_id: ValidatedIdentifier[AgentRevisionId]
+    task_revision_id: ValidatedIdentifier[TaskRevisionId]
+    runtime_id: ValidatedIdentifier[RuntimeId]
+    runtime_revision_id: ValidatedIdentifier[RuntimeRevisionId]
+    model_config_snapshot_id: ValidatedIdentifier[ModelConfigSnapshotId]
     workspace_capture: WorkspaceCapture
     policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     input: FrozenObject
@@ -145,11 +146,11 @@ class Execution(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: ExecutionId
+    id: ValidatedIdentifier[ExecutionId]
     request: ExecutionRequest
     created_at: Timestamp
     status: ExecutionStatus = ExecutionStatus.PENDING
-    current_attempt_id: ExecutionAttemptId | None = None
+    current_attempt_id: ValidatedIdentifier[ExecutionAttemptId] | None = None
 
 
 class ExecutionAttempt(BaseModel):
@@ -157,14 +158,14 @@ class ExecutionAttempt(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: ExecutionAttemptId
-    execution_id: ExecutionId
+    id: ValidatedIdentifier[ExecutionAttemptId]
+    execution_id: ValidatedIdentifier[ExecutionId]
     attempt_number: int = Field(gt=0)
     status: AttemptStatus = AttemptStatus.PENDING
     created_at: Timestamp
     started_at: Timestamp | None = None
     finished_at: Timestamp | None = None
-    recovered_from_attempt_id: ExecutionAttemptId | None = None
+    recovered_from_attempt_id: ValidatedIdentifier[ExecutionAttemptId] | None = None
 
     @model_validator(mode="after")
     def validate_timestamps(self) -> Self:

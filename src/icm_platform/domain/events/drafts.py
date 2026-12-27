@@ -12,6 +12,7 @@ from icm_platform.domain.primitives import (
     ExecutionId,
     FrozenObject,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -21,10 +22,10 @@ class ExecutionEventDraft(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: EventId
-    execution_id: ExecutionId
-    attempt_id: ExecutionAttemptId
-    correlation_id: CorrelationId | None = None
+    id: ValidatedIdentifier[EventId]
+    execution_id: ValidatedIdentifier[ExecutionId]
+    attempt_id: ValidatedIdentifier[ExecutionAttemptId]
+    correlation_id: ValidatedIdentifier[CorrelationId] | None = None
     event_type: ExecutionEventType
     timestamp: Timestamp
     payload: FrozenObject

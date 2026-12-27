@@ -16,6 +16,7 @@ from icm_platform.domain.primitives import (
     ModelConfigSnapshotId,
     ProviderId,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -32,7 +33,7 @@ class ModelProvider(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: ProviderId
+    id: ValidatedIdentifier[ProviderId]
     name: str = Field(min_length=1)
     created_at: Timestamp
     status: ProviderStatus = ProviderStatus.ACTIVE
@@ -52,8 +53,8 @@ class ModelConfigSnapshot(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: ModelConfigSnapshotId
-    provider_id: ProviderId
+    id: ValidatedIdentifier[ModelConfigSnapshotId]
+    provider_id: ValidatedIdentifier[ProviderId]
     model_name: str = Field(min_length=1)
     parameters: FrozenObject = Field(default_factory=lambda: FrozenObject(()))
     credential_ref: str | None = None

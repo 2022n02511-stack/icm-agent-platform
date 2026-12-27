@@ -3,7 +3,13 @@
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from icm_platform.domain.primitives import (
     AgentId,
@@ -12,6 +18,7 @@ from icm_platform.domain.primitives import (
     ModelConfigSnapshotId,
     RuntimeId,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -28,9 +35,9 @@ class Agent(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: AgentId
+    id: ValidatedIdentifier[AgentId]
     created_at: Timestamp
-    current_revision_id: AgentRevisionId | None = None
+    current_revision_id: ValidatedIdentifier[AgentRevisionId] | None = None
     status: AgentStatus = AgentStatus.ACTIVE
 
 
@@ -39,13 +46,13 @@ class AgentRevision(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: AgentRevisionId
-    agent_id: AgentId
+    id: ValidatedIdentifier[AgentRevisionId]
+    agent_id: ValidatedIdentifier[AgentId]
     revision_number: int = Field(gt=0)
     name: str = Field(min_length=1)
     description: str | None = None
-    runtime_id: RuntimeId
-    model_config_snapshot_id: ModelConfigSnapshotId
+    runtime_id: ValidatedIdentifier[RuntimeId]
+    model_config_snapshot_id: ValidatedIdentifier[ModelConfigSnapshotId]
     configuration: FrozenObject
     created_at: Timestamp
 

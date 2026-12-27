@@ -9,6 +9,7 @@ from icm_platform.domain.primitives import (
     TaskId,
     TaskRevisionId,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -25,9 +26,9 @@ class Task(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: TaskId
+    id: ValidatedIdentifier[TaskId]
     created_at: Timestamp
-    current_revision_id: TaskRevisionId | None = None
+    current_revision_id: ValidatedIdentifier[TaskRevisionId] | None = None
     status: TaskStatus = TaskStatus.ACTIVE
 
 
@@ -36,8 +37,8 @@ class TaskRevision(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: TaskRevisionId
-    task_id: TaskId
+    id: ValidatedIdentifier[TaskRevisionId]
+    task_id: ValidatedIdentifier[TaskId]
     revision_number: int = Field(gt=0)
     name: str = Field(min_length=1)
     description: str | None = None

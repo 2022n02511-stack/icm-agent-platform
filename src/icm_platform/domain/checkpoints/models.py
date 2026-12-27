@@ -17,6 +17,7 @@ from icm_platform.domain.primitives import (
     FrozenObject,
     RuntimeId,
     Timestamp,
+    ValidatedIdentifier,
     freeze_json,
 )
 
@@ -26,10 +27,10 @@ class Checkpoint(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: CheckpointId
-    execution_id: ExecutionId
-    attempt_id: ExecutionAttemptId
-    runtime_id: RuntimeId
+    id: ValidatedIdentifier[CheckpointId]
+    execution_id: ValidatedIdentifier[ExecutionId]
+    attempt_id: ValidatedIdentifier[ExecutionAttemptId]
+    runtime_id: ValidatedIdentifier[RuntimeId]
     created_at: Timestamp
     storage_ref: str = Field(min_length=1)
     content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
