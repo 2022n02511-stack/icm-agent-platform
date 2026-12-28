@@ -7,6 +7,10 @@ import pytest
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
 )
+from icm_platform.application.tool_invocation import (
+    ExecutionScopedToolInvoker,
+)
+from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.executions import (
     AttemptStatus,
@@ -19,12 +23,15 @@ from icm_platform.domain.primitives import (
     EventId,
     ExecutionAttemptId,
     ExecutionId,
+    FrozenObject,
     ModelConfigSnapshotId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
+    thaw_json,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
+from icm_platform.domain.tools import ToolInvocation
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories.attempts import (
@@ -934,3 +941,93 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
         ]
     finally:
         reopened_database.close()
+
+
+def test_execution_scoped_tool_invocation_persists_audited_events(
+    service,
+    execution_request,
+    repositories,
+):
+    """Tool invocation persists sanitized events through the real lifecycle."""
+    execution_id = ExecutionId("execution-tool-invocation")
+    attempt_id = start_running_execution(service, execution_request, execution_id)
+
+    created_at = datetime(2026, 12, 27, tzinfo=UTC)
+    agent_revision = AgentRevision(
+        id=AgentRevisionId("agent-revision-1"),
+        agent_id="agent-1",
+        revision_number=1,
+        name="Research Agent",
+        runtime_id="runtime-1",
+        model_config_snapshot_id="model-config-1",
+        configuration={},
+        created_at=created_at,
+    )
+
+    class FakeGateway:
+        def __init__(self):
+            self.invocations = []
+
+        def invoke(self, revision, invocation):
+            self.invocations.append((revision, invocation))
+            return FrozenObject(())
+
+    gateway = FakeGateway()
+    event_ids = iter(
+        (
+            EventId("event-tool-call"),
+            EventId("event-tool-result"),
+        )
+    )
+
+    invoker = ExecutionScopedToolInvoker(
+        execution_id=execution_id,
+        attempt_id=attempt_id,
+        agent_revision=agent_revision,
+        gateway=gateway,
+        lifecycle=service,
+        event_id_factory=lambda: next(event_ids),
+        clock=lambda: datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+    )
+
+    invocation = ToolInvocation(
+        execution_id=execution_id,
+        tool_id="filesystem",
+        operation="read",
+        arguments={
+            "path": "private/report.txt",
+            "secret": "sensitive-value",
+        },
+    )
+
+    result = invoker.invoke(invocation)
+
+    assert result == FrozenObject(())
+    assert gateway.invocations == [(agent_revision, invocation)]
+
+    with service._unit_of_work():
+        events = repositories[2].list_by_execution(execution_id)
+
+    assert [event.sequence for event in events] == [1, 2, 3]
+    assert [event.event_type for event in events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.TOOL_CALL,
+        ExecutionEventType.TOOL_RESULT,
+    ]
+
+    call_payload = thaw_json(events[1].payload)
+    result_payload = thaw_json(events[2].payload)
+
+    assert call_payload == {
+        "tool_id": "filesystem",
+        "operation": "read",
+    }
+    assert result_payload == {
+        "tool_id": "filesystem",
+        "operation": "read",
+        "status": "succeeded",
+    }
+
+    for payload in (call_payload, result_payload):
+        assert "private/report.txt" not in str(payload)
+        assert "sensitive-value" not in str(payload)
