@@ -82,6 +82,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "runtimes",
             "model_providers",
             "model_config_snapshots",
+            "tools",
         }.issubset(tables)
 
         with engine.connect() as connection:
@@ -89,7 +90,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "d7a41c9e2b60"
+        assert revision == "f4254582fef3"
     finally:
         engine.dispose()
 

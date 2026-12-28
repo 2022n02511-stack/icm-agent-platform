@@ -22,6 +22,7 @@ from icm_platform.infrastructure.persistence.tables.tasks import (
     task_revisions,
     tasks,
 )
+from icm_platform.infrastructure.persistence.tables.tools import tools
 from icm_platform.infrastructure.persistence.tables.workspaces import (
     workspace_snapshot_files,
     workspace_snapshots,
@@ -44,4 +45,5 @@ __all__ = [
     "runtimes",
     "model_providers",
     "model_config_snapshots",
+    "tools",
 ]
