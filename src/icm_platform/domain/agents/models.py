@@ -21,6 +21,7 @@ from icm_platform.domain.primitives import (
     ValidatedIdentifier,
     freeze_json,
 )
+from icm_platform.domain.tools import ToolGrant
 
 
 class AgentStatus(StrEnum):
@@ -54,6 +55,7 @@ class AgentRevision(BaseModel):
     runtime_id: ValidatedIdentifier[RuntimeId]
     model_config_snapshot_id: ValidatedIdentifier[ModelConfigSnapshotId]
     configuration: FrozenObject
+    tool_grants: tuple[ToolGrant, ...] = ()
     created_at: Timestamp
 
     @field_validator("name")

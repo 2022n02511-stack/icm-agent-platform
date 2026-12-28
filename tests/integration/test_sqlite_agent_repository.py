@@ -3,10 +3,12 @@
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from icm_platform.domain.agents import Agent, AgentRevision, AgentStatus
 from icm_platform.domain.primitives import AgentId, AgentRevisionId
+from icm_platform.domain.tools import ToolGrant
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories.agents import (
@@ -182,3 +184,53 @@ def test_updates_current_revision_pointer(database, repository, agent, revision)
 
     assert restored is not None
     assert restored.current_revision_id == revision.id
+
+
+def test_saves_and_retrieves_revision_tool_grants(
+    database, repository, agent, revision
+):
+    revision_with_grants = revision.model_copy(
+        update={
+            "tool_grants": (
+                ToolGrant(
+                    tool_id="web-search",
+                    allowed_operations=("search", "fetch"),
+                ),
+                ToolGrant(
+                    tool_id="file-reader",
+                    allowed_operations=("read",),
+                ),
+            )
+        }
+    )
+
+    with SQLiteUnitOfWork(database)():
+        repository.save(agent)
+        repository.save_revision(revision_with_grants)
+
+    with SQLiteUnitOfWork(database)():
+        restored = repository.get_revision(revision.id)
+
+    assert restored is not None
+    assert restored.tool_grants == revision_with_grants.tool_grants
+    assert restored.tool_grants[0].tool_id == "web-search"
+    assert restored.tool_grants[0].allowed_operations == ("search", "fetch")
+    assert restored.tool_grants[1].tool_id == "file-reader"
+    assert restored.tool_grants[1].allowed_operations == ("read",)
+
+    with pytest.raises(ValidationError):
+        restored.tool_grants[0].allowed_operations = ("delete",)
+
+
+def test_revision_without_tool_grants_restores_empty_tuple(
+    database, repository, agent, revision
+):
+    with SQLiteUnitOfWork(database)():
+        repository.save(agent)
+        repository.save_revision(revision)
+
+    with SQLiteUnitOfWork(database)():
+        restored = repository.get_revision(revision.id)
+
+    assert restored is not None
+    assert restored.tool_grants == ()

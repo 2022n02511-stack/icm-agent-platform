@@ -13,6 +13,7 @@ from icm_platform.domain.primitives import (
     ModelConfigSnapshotId,
     RuntimeId,
 )
+from icm_platform.domain.tools import ToolGrant
 
 CREATED_AT = datetime(2026, 12, 26, tzinfo=UTC)
 
@@ -233,3 +234,53 @@ def test_rejects_noninitial_revision_number_during_registration(application) -> 
     assert repository.items == {}
     assert repository.revisions == {}
     assert unit_of_work.rollbacks == 1
+
+
+def test_registers_initial_revision_with_tool_grants(application) -> None:
+    service, repository, _ = application
+    grants = (
+        ToolGrant(
+            tool_id="web-search",
+            allowed_operations=("search", "fetch"),
+        ),
+    )
+    revision = make_revision(tool_grants=grants)
+
+    agent = service.register(AgentId("agent-1"), revision, CREATED_AT)
+    restored = repository.get_revision(revision.id)
+
+    assert agent.current_revision_id == revision.id
+    assert restored is not None
+    assert restored.tool_grants == grants
+
+
+def test_new_revision_can_change_tool_grants_without_mutating_previous_revision(
+    application,
+) -> None:
+    service, repository, _ = application
+    first_grants = (
+        ToolGrant(
+            tool_id="web-search",
+            allowed_operations=("search",),
+        ),
+    )
+    first = make_revision(tool_grants=first_grants)
+    service.register(AgentId("agent-1"), first, CREATED_AT)
+
+    second_grants = (
+        ToolGrant(
+            tool_id="file-reader",
+            allowed_operations=("read",),
+        ),
+    )
+    second = make_revision(
+        id=AgentRevisionId("agent-revision-2"),
+        revision_number=2,
+        tool_grants=second_grants,
+    )
+
+    updated = service.create_revision(second)
+
+    assert updated.current_revision_id == second.id
+    assert repository.get_revision(first.id).tool_grants == first_grants
+    assert repository.get_revision(second.id).tool_grants == second_grants

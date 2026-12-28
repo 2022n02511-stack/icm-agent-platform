@@ -38,6 +38,7 @@ agent_revisions = Table(
     Column("model_config_snapshot_id", String(255), nullable=False),
     Column("configuration", Text, nullable=False),
     Column("created_at", String(40), nullable=False),
+    Column("tool_grants", Text, nullable=False, server_default="[]"),
     UniqueConstraint(
         "agent_id",
         "revision_number",

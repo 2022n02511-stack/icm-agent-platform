@@ -82,6 +82,11 @@ class SQLiteAgentRepository:
                 separators=(",", ":"),
                 sort_keys=True,
             ),
+            "tool_grants": json.dumps(
+                [grant.model_dump(mode="json") for grant in revision.tool_grants],
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
             "created_at": revision.created_at.isoformat(),
         }
 
@@ -122,5 +127,6 @@ class SQLiteAgentRepository:
             runtime_id=values["runtime_id"],
             model_config_snapshot_id=values["model_config_snapshot_id"],
             configuration=json.loads(values["configuration"]),
+            tool_grants=json.loads(values["tool_grants"]),
             created_at=datetime.fromisoformat(values["created_at"]),
         )

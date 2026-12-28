@@ -56,6 +56,13 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             for foreign_key in execution_foreign_keys
         )
 
+        revision_columns = {
+            column["name"]: column
+            for column in inspector.get_columns("agent_revisions")
+        }
+        assert "tool_grants" in revision_columns
+        assert not revision_columns["tool_grants"]["nullable"]
+
         tables = set(inspector.get_table_names())
 
         assert {
@@ -82,7 +89,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "4e7d9a2c1b63"
+        assert revision == "d7a41c9e2b60"
     finally:
         engine.dispose()
 
