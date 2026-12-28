@@ -81,4 +81,7 @@ class AgentRevision(BaseModel):
     @model_validator(mode="after")
     def validate_revision(self) -> Self:
         """Reserve a validation point for future revision invariants."""
+        tool_ids = [grant.tool_id for grant in self.tool_grants]
+        if len(tool_ids) != len(set(tool_ids)):
+            raise ValueError("Agent revision tool grants must have unique tool IDs.")
         return self

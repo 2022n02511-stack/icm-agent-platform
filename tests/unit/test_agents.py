@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from icm_platform.domain.agents import Agent, AgentRevision, AgentStatus
 from icm_platform.domain.primitives.values import FrozenObject
+from icm_platform.domain.tools import ToolGrant
 
 
 def make_revision(**overrides: object) -> AgentRevision:
@@ -129,3 +130,16 @@ def test_configuration_object_equality_ignores_key_order() -> None:
     )
 
     assert first.configuration == second.configuration
+
+
+def test_agent_revision_rejects_duplicate_tool_grants() -> None:
+    grant = ToolGrant(
+        tool_id="filesystem",
+        allowed_operations=("read",),
+    )
+
+    with pytest.raises(
+        ValidationError,
+        match="Agent revision tool grants must have unique tool IDs",
+    ):
+        make_revision(tool_grants=(grant, grant))
