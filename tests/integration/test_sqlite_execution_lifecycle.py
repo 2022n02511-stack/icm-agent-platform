@@ -1031,3 +1031,159 @@ def test_execution_scoped_tool_invocation_persists_audited_events(
     for payload in (call_payload, result_payload):
         assert "private/report.txt" not in str(payload)
         assert "sensitive-value" not in str(payload)
+
+
+def test_finished_execution_cannot_dispatch_tool(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-finished-tool")
+    attempt_id = start_running_execution(service, execution_request, execution_id)
+
+    service.finish(
+        execution_id,
+        AttemptStatus.SUCCEEDED,
+        EventId("event-finished"),
+        datetime(2026, 12, 27, 0, 3, tzinfo=UTC),
+    )
+
+    class FakeGateway:
+        def __init__(self):
+            self.invocations = []
+
+        def invoke(self, revision, invocation):
+            self.invocations.append(invocation)
+            return FrozenObject(())
+
+    gateway = FakeGateway()
+
+    invoker = ExecutionScopedToolInvoker(
+        execution_id=execution_id,
+        attempt_id=attempt_id,
+        agent_revision=AgentRevision(
+            id="agent-revision-1",
+            agent_id="agent-1",
+            revision_number=1,
+            name="Research Agent",
+            runtime_id="runtime-1",
+            model_config_snapshot_id="model-config-1",
+            configuration={},
+            created_at=datetime(2026, 12, 27, tzinfo=UTC),
+        ),
+        gateway=gateway,
+        lifecycle=service,
+        event_id_factory=lambda: EventId("event-tool-call"),
+        clock=lambda: datetime(2026, 12, 27, 0, 4, tzinfo=UTC),
+    )
+
+    with pytest.raises(ValueError, match="non-running execution"):
+        invoker.invoke(
+            ToolInvocation(
+                execution_id=execution_id,
+                tool_id="filesystem",
+                operation="read",
+                arguments={"path": "report.txt"},
+            )
+        )
+
+    assert gateway.invocations == []
+
+    with service._unit_of_work():
+        events = service._events.list_by_execution(execution_id)
+
+    assert [event.event_type for event in events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_SUCCEEDED,
+    ]
+
+
+def test_stale_attempt_cannot_dispatch_tool_after_recovery(
+    service,
+    execution_request,
+    repositories,
+):
+    """An invoker from a superseded attempt cannot execute tools."""
+    execution_id = ExecutionId("execution-stale-tool")
+    old_attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+
+    # Interrupt the original attempt.
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted"),
+        datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+    )
+
+    # Recover the execution using a new attempt.
+    new_attempt_id = ExecutionAttemptId("attempt-recovered")
+    service.recover_and_start(
+        execution_id,
+        old_attempt_id,
+        new_attempt_id,
+        EventId("event-recovered"),
+        datetime(2026, 12, 27, 0, 3, tzinfo=UTC),
+        datetime(2026, 12, 27, 0, 4, tzinfo=UTC),
+    )
+
+    class FakeGateway:
+        def __init__(self):
+            self.invocations = []
+
+        def invoke(self, revision, invocation):
+            self.invocations.append(invocation)
+            return FrozenObject(())
+
+    gateway = FakeGateway()
+
+    old_invoker = ExecutionScopedToolInvoker(
+        execution_id=execution_id,
+        attempt_id=old_attempt_id,
+        agent_revision=AgentRevision(
+            id="agent-revision-1",
+            agent_id="agent-1",
+            revision_number=1,
+            name="Research Agent",
+            runtime_id="runtime-1",
+            model_config_snapshot_id="model-config-1",
+            configuration={},
+            created_at=datetime(2026, 12, 27, tzinfo=UTC),
+        ),
+        gateway=gateway,
+        lifecycle=service,
+        event_id_factory=lambda: EventId("event-stale-tool-call"),
+        clock=lambda: datetime(2026, 12, 27, 0, 4, tzinfo=UTC),
+    )
+
+    with pytest.raises(ValueError, match="current attempt"):
+        old_invoker.invoke(
+            ToolInvocation(
+                execution_id=execution_id,
+                tool_id="filesystem",
+                operation="read",
+                arguments={"path": "report.txt"},
+            )
+        )
+
+    assert gateway.invocations == []
+
+    with service._unit_of_work():
+        persisted_execution = repositories[0].get(execution_id)
+        persisted_attempts = repositories[1].list_by_execution(execution_id)
+        persisted_events = repositories[2].list_by_execution(execution_id)
+
+    assert persisted_execution is not None
+    assert persisted_execution.current_attempt_id == new_attempt_id
+
+    assert len(persisted_attempts) == 2
+    assert persisted_attempts[0].status is AttemptStatus.INTERRUPTED
+    assert persisted_attempts[1].status is AttemptStatus.RUNNING
+
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+        ExecutionEventType.ATTEMPT_STARTED,
+    ]
