@@ -92,16 +92,42 @@ class InMemoryEventRepository:
         self.items[event.id] = event
 
 
+class InMemoryToolInvocationReservationRepository:
+    def __init__(self) -> None:
+        self.items = {}
+
+    def get(self, reservation_id):
+        return self.items.get(reservation_id)
+
+    def list_unresolved_by_attempt(self, execution_id, attempt_id):
+        return [
+            reservation
+            for reservation in self.items.values()
+            if reservation.execution_id == execution_id
+            and reservation.attempt_id == attempt_id
+            and reservation.status.value == "reserved"
+        ]
+
+    def create(self, reservation) -> None:
+        self.items[reservation.id] = reservation
+
+    def resolve(self, reservation_id, status) -> None:
+        reservation = self.items[reservation_id]
+        self.items[reservation_id] = reservation.model_copy(update={"status": status})
+
+
 class InMemoryUnitOfWork:
     def __init__(
         self,
         executions: InMemoryExecutionRepository,
         attempts: InMemoryAttemptRepository,
         events: InMemoryEventRepository,
+        reservations: InMemoryToolInvocationReservationRepository,
     ) -> None:
         self.executions = executions
         self.attempts = attempts
         self.events = events
+        self.reservations = reservations
         self.commits = 0
         self.rollbacks = 0
 
@@ -110,6 +136,7 @@ class InMemoryUnitOfWork:
         execution_snapshot = self.executions.items.copy()
         attempt_snapshot = self.attempts.items.copy()
         event_snapshot = self.events.items.copy()
+        reservation_snapshot = self.reservations.items.copy()
 
         try:
             yield
@@ -117,6 +144,7 @@ class InMemoryUnitOfWork:
             self.executions.items = execution_snapshot
             self.attempts.items = attempt_snapshot
             self.events.items = event_snapshot
+            self.reservations.items = reservation_snapshot
             self.rollbacks += 1
             raise
         else:
@@ -128,11 +156,18 @@ def application():
     executions = InMemoryExecutionRepository()
     attempts = InMemoryAttemptRepository()
     events = InMemoryEventRepository()
-    unit_of_work = InMemoryUnitOfWork(executions, attempts, events)
+    reservations = InMemoryToolInvocationReservationRepository()
+    unit_of_work = InMemoryUnitOfWork(
+        executions,
+        attempts,
+        events,
+        reservations,
+    )
 
     service = ExecutionLifecycleApplicationService(
         execution_repository=executions,
         attempt_repository=attempts,
+        tool_invocation_reservation_repository=reservations,
         event_repository=events,
         unit_of_work=unit_of_work,
     )

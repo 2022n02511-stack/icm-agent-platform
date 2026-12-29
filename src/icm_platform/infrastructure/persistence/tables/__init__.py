@@ -29,6 +29,8 @@ from icm_platform.infrastructure.persistence.tables.workspaces import (
     workspaces,
 )
 
+from .tool_invocation_reservations import tool_invocation_reservations
+
 __all__ = [
     "agent_revisions",
     "agents",
@@ -46,4 +48,5 @@ __all__ = [
     "model_providers",
     "model_config_snapshots",
     "tools",
+    "tool_invocation_reservations",
 ]

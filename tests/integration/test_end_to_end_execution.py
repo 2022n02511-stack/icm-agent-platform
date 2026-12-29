@@ -55,6 +55,9 @@ from icm_platform.domain.tasks import Task, TaskRevision
 from icm_platform.domain.workspaces import Workspace
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_reservations as reservations,
+)
 from icm_platform.infrastructure.persistence.repositories.agents import (
     SQLiteAgentRepository,
 )
@@ -448,6 +451,9 @@ def test_executes_and_persists_complete_langgraph_execution(
     lifecycle = ExecutionLifecycleApplicationService(
         execution_repository=execution_repository,
         attempt_repository=attempt_repository,
+        tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+            connection_provider
+        ),
         event_repository=event_repository,
         unit_of_work=unit_of_work,
     )

@@ -9,6 +9,10 @@ from icm_platform.domain.tools.policy import (
     AuthorizationDecision,
     AuthorizationOutcome,
 )
+from icm_platform.domain.tools.reservations import (
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
 
 __all__ = [
     "AuthorizationDecision",
@@ -16,4 +20,6 @@ __all__ = [
     "ToolDefinition",
     "ToolGrant",
     "ToolInvocation",
+    "ToolInvocationReservation",
+    "ToolInvocationStatus",
 ]

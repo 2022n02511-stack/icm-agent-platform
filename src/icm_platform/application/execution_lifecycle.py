@@ -24,8 +24,13 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+    ToolInvocationId,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
+from icm_platform.domain.tools import (
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
 
 _RUNTIME_ACTIVITY_EVENT_TYPES = frozenset(
     {
@@ -76,6 +81,33 @@ class ExecutionEventRepository(Protocol):
         """Persist an execution event."""
 
 
+class ToolInvocationReservationRepository(Protocol):
+    """Persistence interface for tool invocation reservations."""
+
+    def get(
+        self,
+        reservation_id: ToolInvocationId,
+    ) -> ToolInvocationReservation | None:
+        """Retrieve a reservation by identity."""
+
+    def list_unresolved_by_attempt(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+    ) -> list[ToolInvocationReservation]:
+        """Retrieve unresolved reservations for an attempt."""
+
+    def create(self, reservation: ToolInvocationReservation) -> None:
+        """Persist a new reservation."""
+
+    def resolve(
+        self,
+        reservation_id: ToolInvocationId,
+        status: ToolInvocationStatus,
+    ) -> None:
+        """Transition a reservation to a terminal status."""
+
+
 class UnitOfWork(Protocol):
     """Transaction boundary for atomic application operations."""
 
@@ -95,6 +127,7 @@ class ExecutionLifecycleApplicationService:
         attempt_repository: ExecutionAttemptRepository,
         event_repository: ExecutionEventRepository,
         unit_of_work: UnitOfWork,
+        tool_invocation_reservation_repository: ToolInvocationReservationRepository,
         coordinator: ExecutionLifecycleCoordinator | None = None,
         event_service: ExecutionEventService | None = None,
     ) -> None:
@@ -104,6 +137,7 @@ class ExecutionLifecycleApplicationService:
         self._unit_of_work = unit_of_work
         self._coordinator = coordinator or ExecutionLifecycleCoordinator()
         self._event_service = event_service or ExecutionEventService()
+        self._tool_invocation_reservations = tool_invocation_reservation_repository
 
     def get_execution(self, execution_id: ExecutionId) -> Execution:
         """Retrieve an execution by its stable identifier."""
@@ -271,6 +305,19 @@ class ExecutionLifecycleApplicationService:
 
             self._validate_event_history(execution_id, attempts)
 
+            if execution.current_attempt_id is not None:
+                unresolved = (
+                    self._tool_invocation_reservations.list_unresolved_by_attempt(
+                        execution_id,
+                        execution.current_attempt_id,
+                    )
+                )
+                if unresolved and status != AttemptStatus.INTERRUPTED:
+                    raise ValueError(
+                        "Cannot finish execution while tool invocations"
+                        " remain unresolved."
+                    )
+
             updated_execution, updated_attempt = self._coordinator.finish(
                 execution,
                 attempts,
@@ -305,6 +352,15 @@ class ExecutionLifecycleApplicationService:
             attempts = self._attempts.list_by_execution(execution_id)
             self._validate_event_history(execution_id, attempts)
 
+            unresolved = self._tool_invocation_reservations.list_unresolved_by_attempt(
+                execution_id,
+                interrupted_attempt_id,
+            )
+            if unresolved:
+                raise ValueError(
+                    "Cannot recover execution while tool invocations remain unresolved."
+                )
+
             updated_execution, recovered_attempt = self._coordinator.recover(
                 execution,
                 attempts,
@@ -336,6 +392,15 @@ class ExecutionLifecycleApplicationService:
             attempts = self._attempts.list_by_execution(execution_id)
 
             self._validate_event_history(execution_id, attempts)
+
+            unresolved = self._tool_invocation_reservations.list_unresolved_by_attempt(
+                execution_id,
+                interrupted_attempt_id,
+            )
+            if unresolved:
+                raise ValueError(
+                    "Cannot recover execution while tool invocations remain unresolved."
+                )
 
             recovered_execution, recovered_attempt = self._coordinator.recover(
                 execution,
@@ -389,6 +454,127 @@ class ExecutionLifecycleApplicationService:
             raise ValueError(
                 f"Unsupported terminal attempt status: {status.value}"
             ) from exc
+
+    def reserve_tool_invocation(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        reservation: ToolInvocationReservation,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> ExecutionEvent:
+        """Atomically reserve a tool invocation and record its call event."""
+        if reservation.status != ToolInvocationStatus.RESERVED:
+            raise ValueError("Tool invocation must have reserved status.")
+
+        if (
+            reservation.execution_id != execution_id
+            or reservation.attempt_id != attempt_id
+        ):
+            raise ValueError("Tool invocation reservation scope does not match.")
+
+        if runtime_event.event_type != ExecutionEventType.TOOL_CALL:
+            raise ValueError("Tool reservation requires a tool-call event.")
+
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            if execution.status != ExecutionStatus.RUNNING:
+                raise ValueError("Cannot reserve tools for a non-running execution.")
+
+            if execution.current_attempt_id != attempt_id:
+                raise ValueError(
+                    "Tool invocation does not belong to the current attempt."
+                )
+
+            attempt = next((item for item in attempts if item.id == attempt_id), None)
+
+            if attempt is None or attempt.status != AttemptStatus.RUNNING:
+                raise ValueError("Cannot reserve tools for a non-running attempt.")
+
+            self._tool_invocation_reservations.create(reservation)
+
+            draft = ExecutionEventDraft(
+                id=event_id,
+                execution_id=execution_id,
+                attempt_id=attempt_id,
+                correlation_id=reservation.correlation_id,
+                event_type=ExecutionEventType.TOOL_CALL,
+                timestamp=runtime_event.timestamp,
+                payload=runtime_event.payload,
+            )
+            event = self._build_event(attempt, draft)
+            self._events.save(event)
+
+            return event
+
+    def resolve_tool_invocation(
+        self,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        reservation_id: ToolInvocationId,
+        status: ToolInvocationStatus,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> ExecutionEvent:
+        """Resolve a tool reservation and persist its result atomically."""
+        if status == ToolInvocationStatus.RESERVED:
+            raise ValueError("Tool invocation must have a terminal status.")
+
+        if runtime_event.event_type != ExecutionEventType.TOOL_RESULT:
+            raise ValueError("Tool resolution requires a tool-result event.")
+
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            if execution.status != ExecutionStatus.RUNNING:
+                raise ValueError("Cannot resolve tools for a non-running execution.")
+
+            if execution.current_attempt_id != attempt_id:
+                raise ValueError(
+                    "Tool invocation does not belong to the current attempt."
+                )
+
+            attempt = next((item for item in attempts if item.id == attempt_id), None)
+
+            if attempt is None or attempt.status != AttemptStatus.RUNNING:
+                raise ValueError("Cannot resolve tools for a non-running attempt.")
+
+            reservation = self._tool_invocation_reservations.get(reservation_id)
+
+            if reservation is None:
+                raise ValueError("Tool invocation reservation was not found.")
+
+            if (
+                reservation.execution_id != execution_id
+                or reservation.attempt_id != attempt_id
+            ):
+                raise ValueError("Tool invocation reservation scope does not match.")
+
+            if reservation.status != ToolInvocationStatus.RESERVED:
+                raise ValueError("Tool invocation reservation is already resolved.")
+
+            self._tool_invocation_reservations.resolve(reservation_id, status)
+
+            draft = ExecutionEventDraft(
+                id=event_id,
+                execution_id=execution_id,
+                attempt_id=attempt_id,
+                correlation_id=reservation.correlation_id,
+                event_type=ExecutionEventType.TOOL_RESULT,
+                timestamp=runtime_event.timestamp,
+                payload=runtime_event.payload,
+            )
+            event = self._build_event(attempt, draft)
+            self._events.save(event)
+
+            return event
 
     def record_runtime_event(
         self,

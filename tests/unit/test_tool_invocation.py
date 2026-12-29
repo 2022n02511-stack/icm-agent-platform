@@ -10,12 +10,18 @@ from icm_platform.application.tool_invocation import (
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.primitives import (
+    CorrelationId,
     EventId,
     FrozenObject,
+    ToolInvocationId,
     thaw_json,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
-from icm_platform.domain.tools import ToolInvocation
+from icm_platform.domain.tools import (
+    ToolInvocation,
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
 
 CREATED_AT = datetime(2026, 12, 28, tzinfo=UTC)
 
@@ -39,13 +45,13 @@ class FakeGateway:
 
 
 class FakeLifecycle:
-    """Lifecycle recorder for runtime activity events."""
+    """Lifecycle recorder for reserved tool invocation events."""
 
     def __init__(self, fail_on_call: int | None = None) -> None:
         self.events: list[tuple] = []
         self.fail_on_call = fail_on_call
 
-    def record_runtime_event(
+    def _record(
         self,
         execution_id: str,
         attempt_id: str,
@@ -55,6 +61,27 @@ class FakeLifecycle:
         self.events.append((execution_id, attempt_id, event_id, runtime_event))
         if len(self.events) == self.fail_on_call:
             raise RuntimeError("Audit persistence failed.")
+
+    def reserve_tool_invocation(
+        self,
+        execution_id: str,
+        attempt_id: str,
+        reservation: ToolInvocationReservation,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> None:
+        self._record(execution_id, attempt_id, event_id, runtime_event)
+
+    def resolve_tool_invocation(
+        self,
+        execution_id: str,
+        attempt_id: str,
+        reservation_id: ToolInvocationId,
+        status: ToolInvocationStatus,
+        event_id: EventId,
+        runtime_event: RuntimeEvent,
+    ) -> None:
+        self._record(execution_id, attempt_id, event_id, runtime_event)
 
 
 def make_revision() -> AgentRevision:
@@ -87,6 +114,8 @@ def make_invoker(
     lifecycle: FakeLifecycle,
 ) -> ExecutionScopedToolInvoker:
     event_counter = iter(range(1, 10))
+    invocation_counter = iter(range(1, 10))
+    correlation_counter = iter(range(1, 10))
 
     return ExecutionScopedToolInvoker(
         execution_id="execution-1",
@@ -95,6 +124,12 @@ def make_invoker(
         gateway=gateway,
         lifecycle=lifecycle,
         event_id_factory=lambda: EventId(f"event-{next(event_counter)}"),
+        invocation_id_factory=lambda: ToolInvocationId(
+            f"tool-invocation-{next(invocation_counter)}"
+        ),
+        correlation_id_factory=lambda: CorrelationId(
+            f"correlation-{next(correlation_counter)}"
+        ),
         clock=lambda: CREATED_AT,
     )
 
@@ -182,7 +217,7 @@ def test_preserves_gateway_error_when_failure_audit_also_fails() -> None:
 
     assert exc_info.value is gateway_error
     assert any(
-        "Recording the failed tool result also failed" in note
+        "Resolving the failed tool invocation also failed" in note
         for note in getattr(gateway_error, "__notes__", [])
     )
 

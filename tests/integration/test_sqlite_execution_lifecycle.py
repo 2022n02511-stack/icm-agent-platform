@@ -20,6 +20,7 @@ from icm_platform.domain.executions import (
 )
 from icm_platform.domain.primitives import (
     AgentRevisionId,
+    CorrelationId,
     EventId,
     ExecutionAttemptId,
     ExecutionId,
@@ -28,12 +29,20 @@ from icm_platform.domain.primitives import (
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
+    ToolInvocationId,
     thaw_json,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
-from icm_platform.domain.tools import ToolInvocation
+from icm_platform.domain.tools import (
+    ToolInvocation,
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_reservations as reservations,
+)
 from icm_platform.infrastructure.persistence.repositories.attempts import (
     SQLiteExecutionAttemptRepository,
 )
@@ -64,6 +73,7 @@ def repositories(database):
         SQLiteExecutionRepository(provider),
         SQLiteExecutionAttemptRepository(provider),
         SQLiteExecutionEventRepository(provider),
+        reservations.SQLiteToolInvocationReservationRepository(provider),
     )
 
 
@@ -74,6 +84,7 @@ def service(database, repositories):
         execution_repository=repositories[0],
         attempt_repository=repositories[1],
         event_repository=repositories[2],
+        tool_invocation_reservation_repository=repositories[3],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -106,6 +117,27 @@ def start_running_execution(service, execution_request, execution_id):
         datetime(2026, 12, 27, 0, 1, tzinfo=UTC),
     )
     return attempt_id
+
+
+def reserve_unresolved_tool_invocation(
+    database,
+    repositories,
+    execution_id: ExecutionId,
+    attempt_id: ExecutionAttemptId,
+    invocation_id: str = "invocation-unresolved",
+) -> None:
+    """Persist an unresolved tool invocation for a running attempt."""
+
+    reservation = ToolInvocationReservation(
+        id=ToolInvocationId(invocation_id),
+        execution_id=execution_id,
+        attempt_id=attempt_id,
+        correlation_id=CorrelationId(f"correlation-{invocation_id}"),
+        status=ToolInvocationStatus.RESERVED,
+    )
+
+    with SQLiteUnitOfWork(database)(write=True):
+        repositories[3].create(reservation)
 
 
 def test_execution_lifecycle_persists_across_transactions(
@@ -151,7 +183,7 @@ def test_execution_lifecycle_persists_across_transactions(
     assert finished_execution.status == ExecutionStatus.SUCCEEDED
     assert finished_attempt.status == AttemptStatus.SUCCEEDED
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     # Read everything again in a separate transaction.
     with SQLiteUnitOfWork(database)():
@@ -215,7 +247,7 @@ def test_finish_rolls_back_state_when_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _ = repositories
+    execution_repository, attempt_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -272,7 +304,7 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     assert recovered_attempt.status == AttemptStatus.PENDING
     assert recovered_attempt.recovered_from_attempt_id == first_attempt_id
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -318,7 +350,7 @@ def test_recovery_rolls_back_new_attempt_when_execution_persistence_fails(
         base_time + timedelta(seconds=3),
     )
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
     original_save = execution_repository.save
 
     def fail_on_recovery_update(execution):
@@ -396,7 +428,7 @@ def test_recovery_and_start_persist_atomically(
         base_time + timedelta(seconds=5),
     )
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -476,7 +508,7 @@ def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _ = repositories
+    execution_repository, attempt_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -509,7 +541,7 @@ def test_create_and_start_rolls_back_on_persistence_failure(
     attempt_id = ExecutionAttemptId(f"attempt-create-rollback-{failure_point}")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     if failure_point == "attempt":
         original_save = attempt_repository.save
@@ -618,7 +650,7 @@ def test_concurrent_recovery_allows_exactly_one_attempt(
         "success",
     ]
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -753,7 +785,7 @@ def test_concurrent_runtime_event_and_finish_preserve_terminal_order(
     assert "finished" in outcomes
     assert outcomes.count("event-recorded") + outcomes.count("event-rejected") == 1
 
-    execution_repository, attempt_repository, event_repository = repositories
+    execution_repository, attempt_repository, event_repository, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -800,6 +832,9 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
         execution_repository=SQLiteExecutionRepository(provider),
         attempt_repository=SQLiteExecutionAttemptRepository(provider),
         event_repository=SQLiteExecutionEventRepository(provider),
+        tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+            provider
+        ),
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -824,6 +859,9 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
         reopened_service = ExecutionLifecycleApplicationService(
             execution_repository=execution_repository,
             attempt_repository=attempt_repository,
+            tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+                provider
+            ),
             event_repository=event_repository,
             unit_of_work=SQLiteUnitOfWork(reopened_database),
         )
@@ -875,6 +913,9 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
     service = ExecutionLifecycleApplicationService(
         execution_repository=SQLiteExecutionRepository(provider),
         attempt_repository=SQLiteExecutionAttemptRepository(provider),
+        tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+            provider
+        ),
         event_repository=SQLiteExecutionEventRepository(provider),
         unit_of_work=SQLiteUnitOfWork(database),
     )
@@ -907,6 +948,9 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
         reopened_service = ExecutionLifecycleApplicationService(
             execution_repository=execution_repository,
             attempt_repository=attempt_repository,
+            tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+                provider
+            ),
             event_repository=event_repository,
             unit_of_work=SQLiteUnitOfWork(reopened_database),
         )
@@ -987,6 +1031,8 @@ def test_execution_scoped_tool_invocation_persists_audited_events(
         gateway=gateway,
         lifecycle=service,
         event_id_factory=lambda: next(event_ids),
+        invocation_id_factory=lambda: ToolInvocationId("tool-invocation-1"),
+        correlation_id_factory=lambda: CorrelationId("correlation-1"),
         clock=lambda: datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
     )
 
@@ -1073,6 +1119,8 @@ def test_finished_execution_cannot_dispatch_tool(
         gateway=gateway,
         lifecycle=service,
         event_id_factory=lambda: EventId("event-tool-call"),
+        invocation_id_factory=lambda: ToolInvocationId("tool-invocation-finished"),
+        correlation_id_factory=lambda: CorrelationId("correlation-finished"),
         clock=lambda: datetime(2026, 12, 27, 0, 4, tzinfo=UTC),
     )
 
@@ -1155,6 +1203,8 @@ def test_stale_attempt_cannot_dispatch_tool_after_recovery(
         gateway=gateway,
         lifecycle=service,
         event_id_factory=lambda: EventId("event-stale-tool-call"),
+        invocation_id_factory=lambda: ToolInvocationId("tool-invocation-stale"),
+        correlation_id_factory=lambda: CorrelationId("correlation-stale"),
         clock=lambda: datetime(2026, 12, 27, 0, 4, tzinfo=UTC),
     )
 
@@ -1187,3 +1237,158 @@ def test_stale_attempt_cannot_dispatch_tool_after_recovery(
         ExecutionEventType.ATTEMPT_INTERRUPTED,
         ExecutionEventType.ATTEMPT_STARTED,
     ]
+
+
+def test_finish_rejects_unresolved_tool_invocation(
+    database, repositories, service, execution_request
+) -> None:
+    """An unresolved tool invocation prevents execution completion."""
+    execution_id = ExecutionId("execution-unresolved-finish")
+    attempt_id = ExecutionAttemptId("attempt-unresolved-finish")
+    timestamp = datetime(2026, 12, 27, tzinfo=UTC)
+
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId("event-started-unresolved-finish"),
+        timestamp,
+        timestamp,
+    )
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+    )
+
+    with pytest.raises(ValueError, match="tool invocations remain unresolved"):
+        service.finish(
+            execution_id,
+            attempt_id,
+            AttemptStatus.SUCCEEDED,
+            EventId("event-finished-unresolved"),
+            timestamp,
+        )
+
+    with SQLiteUnitOfWork(database)():
+        execution = repositories[0].get(execution_id)
+        attempts = repositories[1].list_by_execution(execution_id)
+
+    assert execution is not None
+    assert execution.status == ExecutionStatus.RUNNING
+    assert len(attempts) == 1
+    assert attempts[0].status == AttemptStatus.RUNNING
+
+
+def test_recover_rejects_unresolved_tool_invocation(
+    database,
+    repositories,
+    service,
+    execution_request,
+) -> None:
+    """An unresolved tool invocation prevents recovery."""
+    execution_id = ExecutionId("execution-unresolved-recovery")
+    attempt_id = ExecutionAttemptId("attempt-unresolved-recovery")
+    timestamp = datetime(2026, 12, 27, tzinfo=UTC)
+
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId("event-started-unresolved-recovery"),
+        timestamp,
+        timestamp,
+    )
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted-unresolved"),
+        timestamp + timedelta(seconds=3),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="tool invocations remain unresolved",
+    ):
+        service.recover(
+            execution_id,
+            attempt_id,
+            ExecutionAttemptId("attempt-recovered-unresolved"),
+            timestamp + timedelta(seconds=4),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        execution = repositories[0].get(execution_id)
+        attempts = repositories[1].list_by_execution(execution_id)
+
+    assert execution is not None
+    assert execution.status == ExecutionStatus.INTERRUPTED
+    assert len(attempts) == 1
+    assert attempts[0].status == AttemptStatus.INTERRUPTED
+
+
+def test_recover_and_start_rejects_unresolved_tool_invocation(
+    database,
+    repositories,
+    service,
+    execution_request,
+) -> None:
+    """An unresolved tool invocation prevents recovery and restart."""
+    execution_id = ExecutionId("execution-unresolved-restart")
+    attempt_id = ExecutionAttemptId("attempt-unresolved-restart")
+    timestamp = datetime(2026, 12, 27, tzinfo=UTC)
+
+    service.create_and_start(
+        execution_id,
+        execution_request,
+        attempt_id,
+        EventId("event-started-unresolved-restart"),
+        timestamp,
+        timestamp,
+    )
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted-unresolved-restart"),
+        timestamp + timedelta(seconds=3),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="tool invocations remain unresolved",
+    ):
+        service.recover_and_start(
+            execution_id,
+            attempt_id,
+            ExecutionAttemptId("attempt-restarted-unresolved"),
+            EventId("event-restarted-unresolved"),
+            timestamp + timedelta(seconds=4),
+            timestamp + timedelta(seconds=5),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        execution = repositories[0].get(execution_id)
+        attempts = repositories[1].list_by_execution(execution_id)
+
+    assert execution is not None
+    assert execution.status == ExecutionStatus.INTERRUPTED
+    assert len(attempts) == 1
+    assert attempts[0].status == AttemptStatus.INTERRUPTED

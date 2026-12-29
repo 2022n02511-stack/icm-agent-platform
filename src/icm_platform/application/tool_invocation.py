@@ -11,14 +11,20 @@ from icm_platform.application.tool_gateway import ToolGatewayApplicationService
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.primitives import (
+    CorrelationId,
     EventId,
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+    ToolInvocationId,
     utc_now,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
-from icm_platform.domain.tools import ToolInvocation
+from icm_platform.domain.tools import (
+    ToolInvocation,
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
 
 
 class ToolInvoker(Protocol):
@@ -40,6 +46,8 @@ class ExecutionScopedToolInvoker:
         gateway: ToolGatewayApplicationService,
         lifecycle: ExecutionLifecycleApplicationService,
         event_id_factory: Callable[[], EventId],
+        invocation_id_factory: Callable[[], ToolInvocationId],
+        correlation_id_factory: Callable[[], CorrelationId],
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._execution_id = execution_id
@@ -48,67 +56,82 @@ class ExecutionScopedToolInvoker:
         self._gateway = gateway
         self._lifecycle = lifecycle
         self._event_id_factory = event_id_factory
+        self._invocation_id_factory = invocation_id_factory
+        self._correlation_id_factory = correlation_id_factory
         self._clock = clock
 
     def invoke(self, invocation: ToolInvocation) -> FrozenObject:
-        """Record, authorize, and execute one scoped tool invocation."""
+        """Reserve, authorize, execute, and resolve one scoped tool invocation."""
         if invocation.execution_id != self._execution_id:
             raise ValueError("Tool invocation belongs to a different execution.")
 
-        self._record_event(
-            ExecutionEventType.TOOL_CALL,
-            invocation,
-            {"tool_id": str(invocation.tool_id), "operation": invocation.operation},
+        reservation = ToolInvocationReservation(
+            id=self._invocation_id_factory(),
+            execution_id=self._execution_id,
+            attempt_id=self._attempt_id,
+            correlation_id=self._correlation_id_factory(),
+            status=ToolInvocationStatus.RESERVED,
+        )
+
+        payload = {
+            "tool_id": str(invocation.tool_id),
+            "operation": invocation.operation,
+        }
+
+        self._lifecycle.reserve_tool_invocation(
+            self._execution_id,
+            self._attempt_id,
+            reservation,
+            self._event_id_factory(),
+            RuntimeEvent(
+                event_type=ExecutionEventType.TOOL_CALL,
+                timestamp=self._clock(),
+                payload=FrozenObject(tuple(payload.items())),
+            ),
         )
 
         try:
             result = self._gateway.invoke(self._agent_revision, invocation)
         except Exception as exc:
             try:
-                self._record_event(
-                    ExecutionEventType.TOOL_RESULT,
-                    invocation,
-                    {
-                        "tool_id": str(invocation.tool_id),
-                        "operation": invocation.operation,
-                        "status": "failed",
-                        "error_type": type(exc).__name__,
-                    },
+                self._lifecycle.resolve_tool_invocation(
+                    self._execution_id,
+                    self._attempt_id,
+                    reservation.id,
+                    ToolInvocationStatus.FAILED,
+                    self._event_id_factory(),
+                    RuntimeEvent(
+                        event_type=ExecutionEventType.TOOL_RESULT,
+                        timestamp=self._clock(),
+                        payload=FrozenObject(
+                            tuple(
+                                {
+                                    **payload,
+                                    "status": "failed",
+                                    "error_type": type(exc).__name__,
+                                }.items()
+                            )
+                        ),
+                    ),
                 )
             except Exception as audit_error:
                 exc.add_note(
-                    "Recording the failed tool result also failed: "
+                    "Resolving the failed tool invocation also failed: "
                     f"{type(audit_error).__name__}"
                 )
             raise
 
-        self._record_event(
-            ExecutionEventType.TOOL_RESULT,
-            invocation,
-            {
-                "tool_id": str(invocation.tool_id),
-                "operation": invocation.operation,
-                "status": "succeeded",
-            },
-        )
-        return result
-
-    def _record_event(
-        self,
-        event_type: ExecutionEventType,
-        invocation: ToolInvocation,
-        payload: dict[str, str],
-    ) -> None:
-        """Persist a sanitized tool activity event."""
-        self._lifecycle.record_runtime_event(
+        self._lifecycle.resolve_tool_invocation(
             self._execution_id,
             self._attempt_id,
+            reservation.id,
+            ToolInvocationStatus.SUCCEEDED,
             self._event_id_factory(),
             RuntimeEvent(
-                event_type=event_type,
+                event_type=ExecutionEventType.TOOL_RESULT,
                 timestamp=self._clock(),
-                payload=FrozenObject(
-                    tuple((key, value) for key, value in payload.items())
-                ),
+                payload=FrozenObject(tuple({**payload, "status": "succeeded"}.items())),
             ),
         )
+
+        return result

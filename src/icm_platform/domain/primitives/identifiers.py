@@ -34,3 +34,4 @@ CheckpointId = NewType("CheckpointId", str)
 ProviderId = NewType("ProviderId", str)
 
 ToolId = NewType("ToolId", str)
+ToolInvocationId = NewType("ToolInvocationId", str)
