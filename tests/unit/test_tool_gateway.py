@@ -14,7 +14,13 @@ from icm_platform.application.tool_gateway import (
 )
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.primitives import FrozenObject, ToolId
-from icm_platform.domain.tools import ToolDefinition, ToolGrant, ToolInvocation
+from icm_platform.domain.tools import (
+    AuthorizationDecision,
+    AuthorizationOutcome,
+    ToolDefinition,
+    ToolGrant,
+    ToolInvocation,
+)
 
 
 class FakeToolRepository:
@@ -130,5 +136,28 @@ def test_unsupported_operation_is_never_dispatched() -> None:
 
     with pytest.raises(ToolAuthorizationError):
         gateway.invoke(make_revision(), invocation)
+
+    assert executor.invocations == []
+
+
+def test_approval_required_invocation_is_never_dispatched() -> None:
+    executor = FakeExecutor()
+    authorization = ToolAuthorizationApplicationService(FakeToolRepository(make_tool()))
+
+    def require_approval(agent_revision, invocation):
+        return AuthorizationDecision(
+            outcome=AuthorizationOutcome.APPROVAL_REQUIRED,
+            reason="Human approval is required.",
+        )
+
+    authorization.authorize = require_approval  # type: ignore[method-assign]
+
+    gateway = ToolGatewayApplicationService(
+        authorization,
+        FakeExecutorRegistry(executor),
+    )
+
+    with pytest.raises(ToolAuthorizationError):
+        gateway.invoke(make_revision(), make_invocation())
 
     assert executor.invocations == []
