@@ -20,13 +20,20 @@ from icm_platform.domain.executions import (
 )
 from icm_platform.domain.primitives import (
     AgentRevisionId,
+    CorrelationId,
     EventId,
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
     RuntimeId,
     TaskRevisionId,
+    ToolInvocationId,
 )
+from icm_platform.domain.tools import (
+    ToolInvocationReservation,
+    ToolInvocationStatus,
+)
+from icm_platform.domain.tools.reconciliation import ToolInvocationReconciliation
 
 CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
 STARTED_AT = datetime(2026, 12, 25, 0, 1, tzinfo=UTC)
@@ -116,6 +123,32 @@ class InMemoryToolInvocationReservationRepository:
         self.items[reservation_id] = reservation.model_copy(update={"status": status})
 
 
+class InMemoryToolInvocationReconciliationRepository:
+    """In-memory repository for tool invocation reconciliations."""
+
+    def __init__(self) -> None:
+        self.items: dict[
+            ToolInvocationId,
+            ToolInvocationReconciliation,
+        ] = {}
+
+    def get(
+        self,
+        reservation_id: ToolInvocationId,
+    ) -> ToolInvocationReconciliation | None:
+        """Retrieve a reconciliation by reservation identity."""
+        return self.items.get(reservation_id)
+
+    def create(
+        self,
+        reconciliation: ToolInvocationReconciliation,
+    ) -> None:
+        """Persist a reconciliation."""
+        if reconciliation.reservation_id in self.items:
+            raise ValueError("Reconciliation already exists.")
+        self.items[reconciliation.reservation_id] = reconciliation
+
+
 class InMemoryUnitOfWork:
     def __init__(
         self,
@@ -123,11 +156,13 @@ class InMemoryUnitOfWork:
         attempts: InMemoryAttemptRepository,
         events: InMemoryEventRepository,
         reservations: InMemoryToolInvocationReservationRepository,
+        reconciliations: InMemoryToolInvocationReconciliationRepository,
     ) -> None:
         self.executions = executions
         self.attempts = attempts
         self.events = events
         self.reservations = reservations
+        self.reconciliations = reconciliations
         self.commits = 0
         self.rollbacks = 0
 
@@ -137,6 +172,7 @@ class InMemoryUnitOfWork:
         attempt_snapshot = self.attempts.items.copy()
         event_snapshot = self.events.items.copy()
         reservation_snapshot = self.reservations.items.copy()
+        reconciliation_snapshot = self.reconciliations.items.copy()
 
         try:
             yield
@@ -145,6 +181,7 @@ class InMemoryUnitOfWork:
             self.attempts.items = attempt_snapshot
             self.events.items = event_snapshot
             self.reservations.items = reservation_snapshot
+            self.reconciliations.items = reconciliation_snapshot
             self.rollbacks += 1
             raise
         else:
@@ -157,17 +194,20 @@ def application():
     attempts = InMemoryAttemptRepository()
     events = InMemoryEventRepository()
     reservations = InMemoryToolInvocationReservationRepository()
+    reconciliations = InMemoryToolInvocationReconciliationRepository()
     unit_of_work = InMemoryUnitOfWork(
         executions,
         attempts,
         events,
         reservations,
+        reconciliations,
     )
 
     service = ExecutionLifecycleApplicationService(
         execution_repository=executions,
         attempt_repository=attempts,
         tool_invocation_reservation_repository=reservations,
+        tool_invocation_reconciliation_repository=reconciliations,
         event_repository=events,
         unit_of_work=unit_of_work,
     )
@@ -602,4 +642,170 @@ def test_recovery_and_start_roll_back_atomically_when_event_save_fails(
         ExecutionEventType.ATTEMPT_STARTED,
         ExecutionEventType.ATTEMPT_INTERRUPTED,
     ]
+    assert unit_of_work.rollbacks == 1
+
+
+def prepare_interrupted_execution(application):
+    service, executions, attempts, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(
+        execution.id,
+        EventId("event-started"),
+        STARTED_AT,
+    )
+    service.finish(
+        execution.id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-interrupted"),
+        FINISHED_AT,
+    )
+
+    return service, executions, attempts, events, unit_of_work
+
+
+def add_unresolved_reservation(service):
+    reservation = ToolInvocationReservation(
+        id=ToolInvocationId("invocation-1"),
+        execution_id=ExecutionId("execution-1"),
+        attempt_id=ExecutionAttemptId("attempt-1"),
+        correlation_id=CorrelationId("correlation-1"),
+        status=ToolInvocationStatus.RESERVED,
+    )
+    service._tool_invocation_reservations.create(reservation)
+    return reservation
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ToolInvocationStatus.SUCCEEDED, ToolInvocationStatus.FAILED],
+)
+def test_reconciles_interrupted_tool_invocation(application, status) -> None:
+    service, _, _, events, unit_of_work = prepare_interrupted_execution(application)
+    reservation = add_unresolved_reservation(service)
+    original_events = events.list_by_execution(reservation.execution_id)
+
+    reconciliation = service.reconcile_tool_invocation(
+        reservation.id,
+        status,
+        RECOVERED_AT,
+    )
+
+    assert reconciliation.reservation_id == reservation.id
+    assert reconciliation.status == status
+    assert service._tool_invocation_reconciliations.get(reservation.id) == (
+        reconciliation
+    )
+    assert service._tool_invocation_reservations.get(reservation.id).status == status
+    assert events.list_by_execution(reservation.execution_id) == original_events
+    assert unit_of_work.commits == 5
+
+
+def test_rejects_reconciliation_for_running_execution(application) -> None:
+    service, _, _, _, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    reservation = add_unresolved_reservation(service)
+
+    with pytest.raises(ValueError, match="interrupted executions"):
+        service.reconcile_tool_invocation(
+            reservation.id,
+            ToolInvocationStatus.SUCCEEDED,
+            FINISHED_AT,
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id).status == (
+        ToolInvocationStatus.RESERVED
+    )
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_unknown_tool_invocation_reservation(application) -> None:
+    service, _, _, _, unit_of_work = prepare_interrupted_execution(application)
+
+    with pytest.raises(ValueError, match="not found"):
+        service.reconcile_tool_invocation(
+            ToolInvocationId("missing-invocation"),
+            ToolInvocationStatus.SUCCEEDED,
+            RECOVERED_AT,
+        )
+
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_already_resolved_reservation(application) -> None:
+    service, _, _, _, unit_of_work = prepare_interrupted_execution(application)
+    reservation = add_unresolved_reservation(service)
+
+    service._tool_invocation_reservations.resolve(
+        reservation.id,
+        ToolInvocationStatus.SUCCEEDED,
+    )
+
+    with pytest.raises(ValueError, match="already resolved"):
+        service.reconcile_tool_invocation(
+            reservation.id,
+            ToolInvocationStatus.FAILED,
+            RECOVERED_AT,
+        )
+
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_reserved_reconciliation_status(application) -> None:
+    service, _, _, _, unit_of_work = prepare_interrupted_execution(application)
+    reservation = add_unresolved_reservation(service)
+
+    with pytest.raises(ValueError, match="terminal status"):
+        service.reconcile_tool_invocation(
+            reservation.id,
+            ToolInvocationStatus.RESERVED,
+            RECOVERED_AT,
+        )
+
+    assert unit_of_work.rollbacks == 0
+
+
+def test_rolls_back_reservation_when_reconciliation_persistence_fails(
+    application,
+) -> None:
+    service, _, _, _, unit_of_work = prepare_interrupted_execution(application)
+    reservation = add_unresolved_reservation(service)
+
+    def fail_create(reconciliation) -> None:
+        raise RuntimeError("Reconciliation persistence failed.")
+
+    service._tool_invocation_reconciliations.create = fail_create
+
+    with pytest.raises(RuntimeError, match="Reconciliation persistence failed"):
+        service.reconcile_tool_invocation(
+            reservation.id,
+            ToolInvocationStatus.SUCCEEDED,
+            RECOVERED_AT,
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id).status == (
+        ToolInvocationStatus.RESERVED
+    )
+    assert service._tool_invocation_reconciliations.items == {}
     assert unit_of_work.rollbacks == 1

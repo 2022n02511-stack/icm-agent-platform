@@ -14,6 +14,8 @@ from icm_platform.domain.tools.reservations import (
     ToolInvocationStatus,
 )
 
+from .reconciliation import ToolInvocationReconciliation
+
 __all__ = [
     "AuthorizationDecision",
     "AuthorizationOutcome",
@@ -22,4 +24,5 @@ __all__ = [
     "ToolInvocation",
     "ToolInvocationReservation",
     "ToolInvocationStatus",
+    "ToolInvocationReconciliation",
 ]

@@ -28,6 +28,7 @@ from icm_platform.domain.primitives import (
 )
 from icm_platform.domain.runtimes import RuntimeEvent
 from icm_platform.domain.tools import (
+    ToolInvocationReconciliation,
     ToolInvocationReservation,
     ToolInvocationStatus,
 )
@@ -108,6 +109,19 @@ class ToolInvocationReservationRepository(Protocol):
         """Transition a reservation to a terminal status."""
 
 
+class ToolInvocationReconciliationRepository(Protocol):
+    """Persistence interface for tool invocation reconciliations."""
+
+    def get(
+        self,
+        reservation_id: ToolInvocationId,
+    ) -> ToolInvocationReconciliation | None:
+        """Retrieve a reconciliation by reservation identity."""
+
+    def create(self, reconciliation: ToolInvocationReconciliation) -> None:
+        """Persist an immutable reconciliation record."""
+
+
 class UnitOfWork(Protocol):
     """Transaction boundary for atomic application operations."""
 
@@ -128,6 +142,9 @@ class ExecutionLifecycleApplicationService:
         event_repository: ExecutionEventRepository,
         unit_of_work: UnitOfWork,
         tool_invocation_reservation_repository: ToolInvocationReservationRepository,
+        tool_invocation_reconciliation_repository: (
+            ToolInvocationReconciliationRepository
+        ),
         coordinator: ExecutionLifecycleCoordinator | None = None,
         event_service: ExecutionEventService | None = None,
     ) -> None:
@@ -138,6 +155,9 @@ class ExecutionLifecycleApplicationService:
         self._coordinator = coordinator or ExecutionLifecycleCoordinator()
         self._event_service = event_service or ExecutionEventService()
         self._tool_invocation_reservations = tool_invocation_reservation_repository
+        self._tool_invocation_reconciliations = (
+            tool_invocation_reconciliation_repository
+        )
 
     def get_execution(self, execution_id: ExecutionId) -> Execution:
         """Retrieve an execution by its stable identifier."""
@@ -575,6 +595,64 @@ class ExecutionLifecycleApplicationService:
             self._events.save(event)
 
             return event
+
+    def reconcile_tool_invocation(
+        self,
+        reservation_id: ToolInvocationId,
+        status: ToolInvocationStatus,
+        reconciled_at: datetime,
+    ) -> ToolInvocationReconciliation:
+        """Reconcile an unresolved invocation using its externally confirmed outcome."""
+        if status == ToolInvocationStatus.RESERVED:
+            raise ValueError("Reconciliation requires a terminal status.")
+
+        with self._unit_of_work(write=True):
+            reservation = self._tool_invocation_reservations.get(reservation_id)
+
+            if reservation is None:
+                raise ValueError("Tool invocation reservation was not found.")
+
+            if reservation.status != ToolInvocationStatus.RESERVED:
+                raise ValueError("Tool invocation reservation is already resolved.")
+
+            execution = self._get_execution(reservation.execution_id)
+            attempts = self._attempts.list_by_execution(reservation.execution_id)
+
+            self._validate_event_history(reservation.execution_id, attempts)
+
+            if execution.status != ExecutionStatus.INTERRUPTED:
+                raise ValueError(
+                    "Can only reconcile tool invocations for interrupted executions."
+                )
+
+            if execution.current_attempt_id != reservation.attempt_id:
+                raise ValueError(
+                    "Tool invocation does not belong to the interrupted attempt."
+                )
+
+            attempt = next(
+                (item for item in attempts if item.id == reservation.attempt_id),
+                None,
+            )
+
+            if attempt is None or attempt.status != AttemptStatus.INTERRUPTED:
+                raise ValueError("Tool invocation attempt is not interrupted.")
+
+            existing = self._tool_invocation_reconciliations.get(reservation_id)
+
+            if existing is not None:
+                raise ValueError("Tool invocation is already reconciled.")
+
+            reconciliation = ToolInvocationReconciliation(
+                reservation_id=reservation_id,
+                status=status,
+                reconciled_at=reconciled_at,
+            )
+
+            self._tool_invocation_reservations.resolve(reservation_id, status)
+            self._tool_invocation_reconciliations.create(reconciliation)
+
+            return reconciliation
 
     def record_runtime_event(
         self,

@@ -29,6 +29,7 @@ from icm_platform.infrastructure.persistence.tables.workspaces import (
     workspaces,
 )
 
+from .tool_invocation_reconciliations import tool_invocation_reconciliations
 from .tool_invocation_reservations import tool_invocation_reservations
 
 __all__ = [
@@ -49,4 +50,5 @@ __all__ = [
     "model_config_snapshots",
     "tools",
     "tool_invocation_reservations",
+    "tool_invocation_reconciliations",
 ]

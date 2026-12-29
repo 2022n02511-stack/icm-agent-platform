@@ -29,6 +29,9 @@ from icm_platform.domain.tools import (
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_reconciliations as reconciliation_repository,
+)
+from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservation_repository,
 )
 from icm_platform.infrastructure.persistence.repositories.attempts import (
@@ -61,19 +64,29 @@ def repositories(database):
         SQLiteExecutionAttemptRepository(provider),
         SQLiteExecutionEventRepository(provider),
         reservation_repository.SQLiteToolInvocationReservationRepository(provider),
+        reconciliation_repository.SQLiteToolInvocationReconciliationRepository(
+            provider
+        ),
     )
 
 
 @pytest.fixture
 def running_attempt(database, repositories):
     """Create a persisted running execution and attempt."""
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    (
+        execution_repository,
+        attempt_repository,
+        event_repository,
+        _,
+        _,
+    ) = repositories
 
     service = ExecutionLifecycleApplicationService(
         execution_repository=execution_repository,
         attempt_repository=attempt_repository,
         event_repository=event_repository,
         tool_invocation_reservation_repository=repositories[3],
+        tool_invocation_reconciliation_repository=repositories[4],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 

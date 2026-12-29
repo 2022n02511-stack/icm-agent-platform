@@ -41,6 +41,9 @@ from icm_platform.domain.tools import (
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_reconciliations as reconciliations,
+)
+from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservations,
 )
 from icm_platform.infrastructure.persistence.repositories.attempts import (
@@ -74,6 +77,7 @@ def repositories(database):
         SQLiteExecutionAttemptRepository(provider),
         SQLiteExecutionEventRepository(provider),
         reservations.SQLiteToolInvocationReservationRepository(provider),
+        reconciliations.SQLiteToolInvocationReconciliationRepository(provider),
     )
 
 
@@ -85,6 +89,7 @@ def service(database, repositories):
         attempt_repository=repositories[1],
         event_repository=repositories[2],
         tool_invocation_reservation_repository=repositories[3],
+        tool_invocation_reconciliation_repository=repositories[4],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -183,7 +188,7 @@ def test_execution_lifecycle_persists_across_transactions(
     assert finished_execution.status == ExecutionStatus.SUCCEEDED
     assert finished_attempt.status == AttemptStatus.SUCCEEDED
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     # Read everything again in a separate transaction.
     with SQLiteUnitOfWork(database)():
@@ -247,7 +252,7 @@ def test_finish_rolls_back_state_when_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _, _ = repositories
+    execution_repository, attempt_repository, _, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -304,7 +309,7 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     assert recovered_attempt.status == AttemptStatus.PENDING
     assert recovered_attempt.recovered_from_attempt_id == first_attempt_id
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -350,7 +355,7 @@ def test_recovery_rolls_back_new_attempt_when_execution_persistence_fails(
         base_time + timedelta(seconds=3),
     )
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
     original_save = execution_repository.save
 
     def fail_on_recovery_update(execution):
@@ -428,7 +433,7 @@ def test_recovery_and_start_persist_atomically(
         base_time + timedelta(seconds=5),
     )
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -508,7 +513,7 @@ def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _, _ = repositories
+    execution_repository, attempt_repository, _, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -541,7 +546,7 @@ def test_create_and_start_rolls_back_on_persistence_failure(
     attempt_id = ExecutionAttemptId(f"attempt-create-rollback-{failure_point}")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     if failure_point == "attempt":
         original_save = attempt_repository.save
@@ -650,7 +655,7 @@ def test_concurrent_recovery_allows_exactly_one_attempt(
         "success",
     ]
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -785,7 +790,7 @@ def test_concurrent_runtime_event_and_finish_preserve_terminal_order(
     assert "finished" in outcomes
     assert outcomes.count("event-recorded") + outcomes.count("event-rejected") == 1
 
-    execution_repository, attempt_repository, event_repository, _ = repositories
+    execution_repository, attempt_repository, event_repository, _, _ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -835,6 +840,9 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
         tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
             provider
         ),
+        tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
+            provider
+        ),
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -860,6 +868,9 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
             execution_repository=execution_repository,
             attempt_repository=attempt_repository,
             tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+                provider
+            ),
+            tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
                 provider
             ),
             event_repository=event_repository,
@@ -916,6 +927,9 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
         tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
             provider
         ),
+        tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
+            provider
+        ),
         event_repository=SQLiteExecutionEventRepository(provider),
         unit_of_work=SQLiteUnitOfWork(database),
     )
@@ -949,6 +963,9 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
             execution_repository=execution_repository,
             attempt_repository=attempt_repository,
             tool_invocation_reservation_repository=reservations.SQLiteToolInvocationReservationRepository(
+                provider
+            ),
+            tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
                 provider
             ),
             event_repository=event_repository,
@@ -1392,3 +1409,229 @@ def test_recover_and_start_rejects_unresolved_tool_invocation(
     assert execution.status == ExecutionStatus.INTERRUPTED
     assert len(attempts) == 1
     assert attempts[0].status == AttemptStatus.INTERRUPTED
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ToolInvocationStatus.SUCCEEDED, ToolInvocationStatus.FAILED],
+)
+def test_reconciles_interrupted_tool_invocation_in_sqlite(
+    database,
+    repositories,
+    service,
+    execution_request,
+    status,
+):
+    """Persist reconciliation and resolve its reservation atomically."""
+    execution_id = ExecutionId("execution-reconciliation")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+    reservation_id = "invocation-reconciliation"
+    timestamp = datetime(2026, 12, 27, 0, 2, tzinfo=UTC)
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+        reservation_id,
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-reconciliation-interrupted"),
+        timestamp,
+    )
+
+    with SQLiteUnitOfWork(database)():
+        original_events = repositories[2].list_by_execution(execution_id)
+
+    reconciliation = service.reconcile_tool_invocation(
+        ToolInvocationId(reservation_id),
+        status,
+        timestamp + timedelta(seconds=1),
+    )
+
+    with SQLiteUnitOfWork(database)():
+        persisted_reservation = repositories[3].get(ToolInvocationId(reservation_id))
+        persisted_reconciliation = repositories[4].get(ToolInvocationId(reservation_id))
+        persisted_events = repositories[2].list_by_execution(execution_id)
+
+    assert persisted_reservation is not None
+    assert persisted_reservation.status == status
+    assert persisted_reconciliation == reconciliation
+    assert reconciliation.status == status
+    assert persisted_events == original_events
+
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+    ]
+
+
+def test_reconciliation_allows_recovery_after_confirmation(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """A reconciled invocation no longer blocks execution recovery."""
+    execution_id = ExecutionId("execution-reconciliation-recovery")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+    reservation_id = "invocation-reconciliation-recovery"
+    timestamp = datetime(2026, 12, 27, 0, 2, tzinfo=UTC)
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+        reservation_id,
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-reconciliation-recovery-interrupted"),
+        timestamp,
+    )
+
+    service.reconcile_tool_invocation(
+        ToolInvocationId(reservation_id),
+        ToolInvocationStatus.SUCCEEDED,
+        timestamp + timedelta(seconds=1),
+    )
+
+    recovered_attempt_id = ExecutionAttemptId("attempt-reconciliation-recovered")
+    recovered_execution, recovered_attempt = service.recover_and_start(
+        execution_id,
+        attempt_id,
+        recovered_attempt_id,
+        EventId("event-reconciliation-recovered"),
+        timestamp + timedelta(seconds=2),
+        timestamp + timedelta(seconds=3),
+    )
+
+    assert recovered_execution.status == ExecutionStatus.RUNNING
+    assert recovered_execution.current_attempt_id == recovered_attempt_id
+    assert recovered_attempt.status == AttemptStatus.RUNNING
+    assert recovered_attempt.recovered_from_attempt_id == attempt_id
+
+    with SQLiteUnitOfWork(database)():
+        persisted_events = repositories[2].list_by_execution(execution_id)
+
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+        ExecutionEventType.ATTEMPT_STARTED,
+    ]
+
+
+def test_rejects_reconciliation_for_running_execution_in_sqlite(
+    database,
+    repositories,
+    service,
+    execution_request,
+):
+    """A running execution cannot have an interrupted invocation reconciled."""
+    execution_id = ExecutionId("execution-running-reconciliation")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+    reservation_id = "invocation-running-reconciliation"
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+        reservation_id,
+    )
+
+    with pytest.raises(ValueError, match="interrupted executions"):
+        service.reconcile_tool_invocation(
+            ToolInvocationId(reservation_id),
+            ToolInvocationStatus.SUCCEEDED,
+            datetime(2026, 12, 27, 0, 2, tzinfo=UTC),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        persisted_reservation = repositories[3].get(ToolInvocationId(reservation_id))
+        persisted_reconciliation = repositories[4].get(ToolInvocationId(reservation_id))
+
+    assert persisted_reservation is not None
+    assert persisted_reservation.status == ToolInvocationStatus.RESERVED
+    assert persisted_reconciliation is None
+
+
+def test_reconciliation_rolls_back_reservation_when_record_persistence_fails(
+    database,
+    repositories,
+    service,
+    execution_request,
+    monkeypatch,
+):
+    """A failed reconciliation insert rolls back the reservation update."""
+    execution_id = ExecutionId("execution-reconciliation-rollback")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+    reservation_id = "invocation-reconciliation-rollback"
+    timestamp = datetime(2026, 12, 27, 0, 2, tzinfo=UTC)
+
+    reserve_unresolved_tool_invocation(
+        database,
+        repositories,
+        execution_id,
+        attempt_id,
+        reservation_id,
+    )
+
+    service.finish(
+        execution_id,
+        AttemptStatus.INTERRUPTED,
+        EventId("event-reconciliation-rollback-interrupted"),
+        timestamp,
+    )
+
+    reconciliation_repository = repositories[4]
+
+    def fail_create(reconciliation):
+        raise RuntimeError("Simulated reconciliation persistence failure.")
+
+    monkeypatch.setattr(reconciliation_repository, "create", fail_create)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated reconciliation persistence failure",
+    ):
+        service.reconcile_tool_invocation(
+            ToolInvocationId(reservation_id),
+            ToolInvocationStatus.SUCCEEDED,
+            timestamp + timedelta(seconds=1),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        persisted_reservation = repositories[3].get(ToolInvocationId(reservation_id))
+        persisted_reconciliation = repositories[4].get(ToolInvocationId(reservation_id))
+        persisted_events = repositories[2].list_by_execution(execution_id)
+
+    assert persisted_reservation is not None
+    assert persisted_reservation.status == ToolInvocationStatus.RESERVED
+    assert persisted_reconciliation is None
+    assert [event.event_type for event in persisted_events] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.ATTEMPT_INTERRUPTED,
+    ]
