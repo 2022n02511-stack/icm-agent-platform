@@ -65,6 +65,25 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
 
         tables = set(inspector.get_table_names())
 
+        assert {"principals", "external_identities"}.issubset(tables)
+
+        principal_foreign_keys = inspector.get_foreign_keys("external_identities")
+        assert any(
+            foreign_key["constrained_columns"] == ["principal_id"]
+            and foreign_key["referred_table"] == "principals"
+            and foreign_key["referred_columns"] == ["id"]
+            and foreign_key["options"].get("ondelete") == "RESTRICT"
+            for foreign_key in principal_foreign_keys
+        )
+
+        external_identity_primary_key = inspector.get_pk_constraint(
+            "external_identities"
+        )
+        assert external_identity_primary_key["constrained_columns"] == [
+            "issuer",
+            "subject",
+        ]
+
         assert {
             "executions",
             "execution_attempts",
@@ -90,7 +109,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "c84e2f1a6b35"
+        assert revision == "e4015f8e6180"
     finally:
         engine.dispose()
 
@@ -235,5 +254,70 @@ def test_execution_attempt_ownership_migration_upgrade_and_downgrade(
             foreign_key["name"] == "fk_execution_attempt_recovered_from"
             for foreign_key in attempt_foreign_keys
         )
+    finally:
+        engine.dispose()
+
+
+def test_identity_migration_enforces_external_identity_constraints(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "identities.db"
+    database_url = f"sqlite:///{database_path}"
+
+    project_root = Path(__file__).resolve().parents[2]
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+
+    command.upgrade(config, "head")
+
+    engine = create_engine(database_url)
+    event.listen(
+        engine,
+        "connect",
+        lambda connection, _: connection.execute("PRAGMA foreign_keys=ON"),
+    )
+
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                INSERT INTO principals (id, type, status, created_at)
+                VALUES ('principal-1', 'human', 'active', '2026-12-29T00:00:00+00:00')
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO external_identities
+                    (issuer, subject, principal_id, created_at)
+                VALUES
+                    ('https://identity.example.com', 'user-1', 'principal-1',
+                     '2026-12-29T00:00:00+00:00')
+                """
+            )
+
+        with engine.begin() as connection:
+            with pytest.raises(IntegrityError):
+                connection.exec_driver_sql(
+                    """
+                    INSERT INTO external_identities
+                        (issuer, subject, principal_id, created_at)
+                    VALUES
+                        ('https://identity.example.com', 'user-1', 'principal-1',
+                         '2026-12-29T00:00:00+00:00')
+                    """
+                )
+
+        with engine.begin() as connection:
+            with pytest.raises(IntegrityError):
+                connection.exec_driver_sql(
+                    """
+                    INSERT INTO external_identities
+                        (issuer, subject, principal_id, created_at)
+                    VALUES
+                        ('https://identity.example.com', 'user-2', 'missing-principal',
+                         '2026-12-29T00:00:00+00:00')
+                    """
+                )
+
     finally:
         engine.dispose()

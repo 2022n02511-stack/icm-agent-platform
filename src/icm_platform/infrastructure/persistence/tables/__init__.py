@@ -10,6 +10,10 @@ from icm_platform.infrastructure.persistence.tables.executions import (
     execution_attempts,
     executions,
 )
+from icm_platform.infrastructure.persistence.tables.identities import (
+    external_identities,
+    principals,
+)
 from icm_platform.infrastructure.persistence.tables.model_configs import (
     model_config_snapshots,
     model_providers,
@@ -51,4 +55,6 @@ __all__ = [
     "tools",
     "tool_invocation_reservations",
     "tool_invocation_reconciliations",
+    "external_identities",
+    "principals",
 ]
