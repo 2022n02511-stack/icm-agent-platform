@@ -1,27 +1,15 @@
 """Application service for resolving authenticated external identities."""
 
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
 from typing import Protocol
 
+from icm_platform.application.authentication import AuthenticatedExternalIdentity
 from icm_platform.domain.identities import (
     ExternalIdentity,
     Principal,
     PrincipalStatus,
 )
 from icm_platform.domain.primitives import PrincipalId
-
-
-@dataclass(frozen=True, slots=True)
-class AuthenticatedExternalIdentity:
-    """External identity whose authentication has already been verified.
-
-    Instances must originate from a trusted authentication integration.
-    This value does not itself provide cryptographic proof of authentication.
-    """
-
-    issuer: str
-    subject: str
 
 
 class IdentityRepository(Protocol):

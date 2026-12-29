@@ -4,8 +4,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from icm_platform.application.identity_resolution import (
+from icm_platform.application.authentication import (
     AuthenticatedExternalIdentity,
+    AuthenticationError,
+    AuthenticationProvider,
+)
+from icm_platform.application.identity_resolution import (
     IdentityResolutionApplicationService,
     IdentityResolutionError,
 )
@@ -50,6 +54,19 @@ class FakeUnitOfWork:
     @contextmanager
     def __call__(self) -> Iterator[None]:
         yield
+
+
+class FakeAuthenticationProvider:
+    def __init__(
+        self,
+        identity: AuthenticatedExternalIdentity | None = None,
+    ) -> None:
+        self.identity = identity
+
+    def authenticate(self, credential: str) -> AuthenticatedExternalIdentity:
+        if credential != "valid-token" or self.identity is None:
+            raise AuthenticationError("Authentication failed.")
+        return self.identity
 
 
 def make_external_identity() -> ExternalIdentity:
@@ -139,3 +156,26 @@ def test_rejects_disabled_principal() -> None:
         match="Platform principal is disabled.",
     ):
         service.resolve(make_authenticated_identity())
+
+
+def test_authentication_provider_returns_verified_identity() -> None:
+    identity = make_authenticated_identity()
+    provider: AuthenticationProvider = FakeAuthenticationProvider(identity)
+
+    assert provider.authenticate("valid-token") == identity
+
+
+def test_authentication_provider_rejects_invalid_credential() -> None:
+    provider: AuthenticationProvider = FakeAuthenticationProvider(
+        make_authenticated_identity()
+    )
+
+    with pytest.raises(AuthenticationError, match="Authentication failed."):
+        provider.authenticate("invalid-token")
+
+
+def test_authentication_provider_rejects_missing_identity() -> None:
+    provider: AuthenticationProvider = FakeAuthenticationProvider()
+
+    with pytest.raises(AuthenticationError, match="Authentication failed."):
+        provider.authenticate("valid-token")
