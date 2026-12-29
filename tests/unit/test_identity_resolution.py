@@ -8,6 +8,7 @@ from icm_platform.application.authentication import (
     AuthenticatedExternalIdentity,
     AuthenticationError,
     AuthenticationProvider,
+    AuthenticationRequest,
 )
 from icm_platform.application.identity_resolution import (
     IdentityResolutionApplicationService,
@@ -63,8 +64,15 @@ class FakeAuthenticationProvider:
     ) -> None:
         self.identity = identity
 
-    def authenticate(self, credential: str) -> AuthenticatedExternalIdentity:
-        if credential != "valid-token" or self.identity is None:
+    def authenticate(
+        self,
+        request: AuthenticationRequest,
+    ) -> AuthenticatedExternalIdentity:
+        if (
+            request.id_token != "valid-token"
+            or request.expected_nonce != "valid-nonce"
+            or self.identity is None
+        ):
             raise AuthenticationError("Authentication failed.")
         return self.identity
 
@@ -162,7 +170,15 @@ def test_authentication_provider_returns_verified_identity() -> None:
     identity = make_authenticated_identity()
     provider: AuthenticationProvider = FakeAuthenticationProvider(identity)
 
-    assert provider.authenticate("valid-token") == identity
+    assert (
+        provider.authenticate(
+            AuthenticationRequest(
+                id_token="valid-token",
+                expected_nonce="valid-nonce",
+            )
+        )
+        == identity
+    )
 
 
 def test_authentication_provider_rejects_invalid_credential() -> None:
@@ -171,11 +187,21 @@ def test_authentication_provider_rejects_invalid_credential() -> None:
     )
 
     with pytest.raises(AuthenticationError, match="Authentication failed."):
-        provider.authenticate("invalid-token")
+        provider.authenticate(
+            AuthenticationRequest(
+                id_token="invalid-token",
+                expected_nonce="valid-nonce",
+            )
+        )
 
 
 def test_authentication_provider_rejects_missing_identity() -> None:
     provider: AuthenticationProvider = FakeAuthenticationProvider()
 
     with pytest.raises(AuthenticationError, match="Authentication failed."):
-        provider.authenticate("valid-token")
+        provider.authenticate(
+            AuthenticationRequest(
+                id_token="valid-token",
+                expected_nonce="valid-nonce",
+            )
+        )

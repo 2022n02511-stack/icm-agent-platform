@@ -5,6 +5,14 @@ from typing import Protocol
 
 
 @dataclass(frozen=True, slots=True)
+class AuthenticationRequest:
+    """Credentials and login-transaction context for authentication."""
+
+    id_token: str
+    expected_nonce: str
+
+
+@dataclass(frozen=True, slots=True)
 class AuthenticatedExternalIdentity:
     """External identity whose authentication has already been verified.
 
@@ -23,6 +31,9 @@ class AuthenticationError(Exception):
 class AuthenticationProvider(Protocol):
     """Verify credentials issued by a trusted external identity provider."""
 
-    def authenticate(self, credential: str) -> AuthenticatedExternalIdentity:
-        """Return the verified external identity."""
+    def authenticate(
+        self,
+        request: AuthenticationRequest,
+    ) -> AuthenticatedExternalIdentity:
+        """Validate an OIDC ID token against its login transaction."""
         ...
