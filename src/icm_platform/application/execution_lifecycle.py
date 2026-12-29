@@ -39,8 +39,6 @@ _RUNTIME_ACTIVITY_EVENT_TYPES = frozenset(
         ExecutionEventType.TOOL_CALL,
         ExecutionEventType.TOOL_RESULT,
         ExecutionEventType.CHECKPOINT_CREATED,
-        ExecutionEventType.HUMAN_APPROVAL_REQUESTED,
-        ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
         ExecutionEventType.ARTIFACT_CREATED,
     }
 )

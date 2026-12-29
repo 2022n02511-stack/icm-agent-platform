@@ -537,6 +537,38 @@ def test_rejects_runtime_lifecycle_events(application, event_type) -> None:
     assert unit_of_work.rollbacks == 0
 
 
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        ExecutionEventType.HUMAN_APPROVAL_REQUESTED,
+        ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
+    ],
+)
+def test_rejects_runtime_approval_events(application, event_type) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    service.attach_initial_attempt(
+        execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    with pytest.raises(ValueError, match="lifecycle event"):
+        service.record_runtime_event(
+            execution.id,
+            ExecutionAttemptId("attempt-1"),
+            EventId("event-runtime"),
+            RuntimeEvent(
+                event_type=event_type,
+                timestamp=FINISHED_AT,
+                payload={},
+            ),
+        )
+
+    assert len(events.list_by_execution(execution.id)) == 1
+    assert unit_of_work.rollbacks == 0
+
+
 def test_preserves_terminal_payload(application) -> None:
     service, _, _, events, _ = application
 
