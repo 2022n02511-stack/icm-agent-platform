@@ -32,7 +32,8 @@ def tool():
         id=ToolId("tool-1"),
         name="File Reader",
         description="Reads files from an authorized workspace.",
-        operations=("read", "list"),
+        operations=("read", "list", "write"),
+        approval_required_operations=("write",),
     )
 
 
@@ -44,7 +45,7 @@ def test_saves_and_retrieves_tool(database, repository, tool):
         restored = repository.get(tool.id)
 
     assert restored == tool
-    assert restored.operations == ("read", "list")
+    assert restored.operations == ("read", "list", "write")
 
 
 def test_get_returns_none_for_missing_tool(database, repository):

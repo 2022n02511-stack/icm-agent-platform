@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
 from icm_platform.application.tool_authorization import (
     ToolAuthorizationApplicationService,
 )
@@ -127,3 +129,81 @@ def test_denies_operation_not_in_agent_grant() -> None:
 
     assert decision.outcome is AuthorizationOutcome.DENY
     assert decision.reason == "Operation is not granted to this agent revision."
+
+
+def test_tool_definition_has_no_approval_required_operations_by_default() -> None:
+    tool = make_tool()
+
+    assert tool.approval_required_operations == ()
+
+
+def test_tool_definition_accepts_supported_approval_required_operation() -> None:
+    tool = ToolDefinition(
+        id="filesystem",
+        name="Filesystem",
+        description="Read and write files.",
+        operations=("read", "write"),
+        approval_required_operations=("write",),
+    )
+
+    assert tool.approval_required_operations == ("write",)
+
+
+def test_tool_definition_rejects_unsupported_approval_required_operation() -> None:
+    with pytest.raises(
+        ValueError,
+        match="Approval-required operations must be supported by the tool",
+    ):
+        ToolDefinition(
+            id="filesystem",
+            name="Filesystem",
+            description="Read and write files.",
+            operations=("read", "write"),
+            approval_required_operations=("delete",),
+        )
+
+
+def test_tool_definition_rejects_duplicate_approval_required_operations() -> None:
+    with pytest.raises(
+        ValueError,
+        match="Approval-required operations must be unique",
+    ):
+        ToolDefinition(
+            id="filesystem",
+            name="Filesystem",
+            description="Read and write files.",
+            operations=("read", "write"),
+            approval_required_operations=("write", "write"),
+        )
+
+
+def test_tool_definition_rejects_blank_approval_required_operation() -> None:
+    with pytest.raises(
+        ValueError,
+        match="Approval-required operations must not be empty",
+    ):
+        ToolDefinition(
+            id="filesystem",
+            name="Filesystem",
+            description="Read and write files.",
+            operations=("read", "write"),
+            approval_required_operations=(" ",),
+        )
+
+
+def test_authorize_requires_approval_for_configured_operation() -> None:
+    tool = ToolDefinition(
+        id=ToolId("filesystem"),
+        name="Filesystem",
+        description="Read and write files.",
+        operations=("read", "write"),
+        approval_required_operations=("write",),
+    )
+    service = ToolAuthorizationApplicationService(FakeToolRepository(tool))
+    decision = service.authorize(
+        make_revision((make_grant(operations=("read", "write")),)),
+        make_invocation(operation="write"),
+    )
+
+    assert decision.outcome is AuthorizationOutcome.APPROVAL_REQUIRED
+    assert decision.reason == "Human approval is required for this tool operation."

@@ -2,7 +2,14 @@
 
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from icm_platform.domain.primitives import (
     ExecutionId,
@@ -22,6 +29,7 @@ class ToolDefinition(BaseModel):
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
     operations: tuple[str, ...]
+    approval_required_operations: tuple[str, ...] = ()
 
     @field_validator("name", "description")
     @classmethod
@@ -41,6 +49,29 @@ class ToolDefinition(BaseModel):
 
         if len(normalized) != len(set(normalized)):
             raise ValueError("Tool operations must be unique.")
+
+        return normalized
+
+    @field_validator("approval_required_operations")
+    @classmethod
+    def validate_approval_required_operations(
+        cls,
+        value: tuple[str, ...],
+        info: ValidationInfo,
+    ) -> tuple[str, ...]:
+        normalized = tuple(operation.strip() for operation in value)
+
+        if any(not operation for operation in normalized):
+            raise ValueError("Approval-required operations must not be empty.")
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Approval-required operations must be unique.")
+
+        operations = info.data.get("operations", ())
+        if not set(normalized).issubset(operations):
+            raise ValueError(
+                "Approval-required operations must be supported by the tool."
+            )
 
         return normalized
 

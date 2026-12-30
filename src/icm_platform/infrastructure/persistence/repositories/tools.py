@@ -37,6 +37,10 @@ class SQLiteToolRepository:
             "name": tool.name,
             "description": tool.description,
             "operations": json.dumps(list(tool.operations), separators=(",", ":")),
+            "approval_required_operations": json.dumps(
+                list(tool.approval_required_operations),
+                separators=(",", ":"),
+            ),
         }
 
         self._connection_provider.connection.execute(tools.insert().values(**values))
@@ -49,4 +53,7 @@ class SQLiteToolRepository:
             name=values["name"],
             description=values["description"],
             operations=tuple(json.loads(values["operations"])),
+            approval_required_operations=tuple(
+                json.loads(values["approval_required_operations"])
+            ),
         )

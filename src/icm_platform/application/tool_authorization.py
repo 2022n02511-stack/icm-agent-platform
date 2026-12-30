@@ -66,6 +66,12 @@ class ToolAuthorizationApplicationService:
                 reason="Operation is not granted to this agent revision.",
             )
 
+        if invocation.operation in tool.approval_required_operations:
+            return AuthorizationDecision(
+                outcome=AuthorizationOutcome.APPROVAL_REQUIRED,
+                reason="Human approval is required for this tool operation.",
+            )
+
         return AuthorizationDecision(
             outcome=AuthorizationOutcome.ALLOW,
             reason="Tool operation is authorized.",
