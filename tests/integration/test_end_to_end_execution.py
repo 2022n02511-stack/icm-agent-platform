@@ -42,6 +42,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     ProviderId,
     RuntimeId,
     RuntimeRevisionId,
@@ -85,6 +86,7 @@ from icm_platform.infrastructure.persistence.repositories.tasks import (
 from icm_platform.infrastructure.persistence.repositories.workspaces import (
     SQLiteWorkspaceRepository,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 from icm_platform.infrastructure.runtimes.langgraph.adapter import (
     LangGraphRuntimeAdapter,
@@ -104,6 +106,7 @@ from icm_platform.infrastructure.workspaces.materialization import (
 )
 
 CREATED_AT = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 
 
 class TextReader:
@@ -249,6 +252,15 @@ def test_executes_and_persists_complete_langgraph_execution(
 ) -> None:
     database = SQLiteDatabase(tmp_path / "execution.db")
     metadata.create_all(database.engine)
+    with database.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=CREATED_AT.isoformat(),
+            )
+        )
 
     unit_of_work = SQLiteUnitOfWork(database)
     connection_provider = database.connection_provider
@@ -486,7 +498,7 @@ def test_executes_and_persists_complete_langgraph_execution(
         clock=lambda: CREATED_AT,
     )
 
-    result = asyncio.run(orchestration.execute(request))
+    result = asyncio.run(orchestration.execute(request, INITIATED_BY))
 
     # The execution and attempt completed successfully.
     assert result.execution.status is ExecutionStatus.SUCCEEDED
@@ -578,8 +590,8 @@ def test_executes_and_persists_complete_langgraph_execution(
 
     async def execute_concurrently():
         return await asyncio.gather(
-            concurrent_orchestration.execute(first_request),
-            concurrent_orchestration.execute(second_request),
+            concurrent_orchestration.execute(first_request, INITIATED_BY),
+            concurrent_orchestration.execute(second_request, INITIATED_BY),
         )
 
     first_result, second_result = asyncio.run(execute_concurrently())
@@ -685,7 +697,7 @@ def test_executes_and_persists_complete_langgraph_execution(
         clock=lambda: CREATED_AT,
     )
 
-    failing_result = asyncio.run(failing_orchestration.execute(request))
+    failing_result = asyncio.run(failing_orchestration.execute(request, INITIATED_BY))
 
     assert failing_result.execution.status is ExecutionStatus.FAILED
     assert failing_result.attempt.status is AttemptStatus.FAILED

@@ -26,6 +26,7 @@ from icm_platform.domain.primitives import (
     ExecutionId,
     FrozenObject,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
@@ -55,7 +56,10 @@ from icm_platform.infrastructure.persistence.repositories.events import (
 from icm_platform.infrastructure.persistence.repositories.executions import (
     SQLiteExecutionRepository,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
+
+INITIATED_BY = PrincipalId("principal-1")
 
 
 @pytest.fixture
@@ -65,6 +69,19 @@ def database(tmp_path):
     metadata.create_all(db.engine)
     yield db
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def seed_principal(database):
+    with database.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=datetime(2026, 12, 25, tzinfo=UTC).isoformat(),
+            )
+        )
 
 
 @pytest.fixture
@@ -110,11 +127,17 @@ def execution_request():
     )
 
 
-def start_running_execution(service, execution_request, execution_id):
+def start_running_execution(
+    service,
+    execution_request,
+    execution_id,
+    initiated_by_principal_id=INITIATED_BY,
+):
     """Create and start an execution for lifecycle concurrency tests."""
     attempt_id = ExecutionAttemptId(f"{execution_id}-attempt")
     service.create_and_start(
         execution_id,
+        initiated_by_principal_id,
         execution_request,
         attempt_id,
         EventId(f"{execution_id}-started"),
@@ -156,7 +179,12 @@ def test_execution_lifecycle_persists_across_transactions(
     attempt_id = ExecutionAttemptId("attempt-1")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    created = service.create(execution_id, execution_request, base_time)
+    created = service.create(
+        execution_id,
+        INITIATED_BY,
+        execution_request,
+        base_time,
+    )
 
     assert created.status == ExecutionStatus.PENDING
 
@@ -220,7 +248,7 @@ def test_finish_rolls_back_state_when_event_persistence_fails(
     attempt_id = ExecutionAttemptId("attempt-rollback")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         attempt_id,
@@ -278,7 +306,7 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     recovered_attempt_id = ExecutionAttemptId("attempt-recovered")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         first_attempt_id,
@@ -337,7 +365,7 @@ def test_recovery_rolls_back_new_attempt_when_execution_persistence_fails(
     recovered_attempt_id = ExecutionAttemptId("attempt-save-rollback-recovered")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         first_attempt_id,
@@ -406,7 +434,7 @@ def test_recovery_and_start_persist_atomically(
     recovered_attempt_id = ExecutionAttemptId("attempt-atomic-recovered")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         first_attempt_id,
@@ -470,7 +498,7 @@ def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
     recovered_attempt_id = ExecutionAttemptId("attempt-rollback-recovered")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         first_attempt_id,
@@ -571,6 +599,7 @@ def test_create_and_start_rolls_back_on_persistence_failure(
         with pytest.raises(RuntimeError, match=expected_error):
             service.create_and_start(
                 execution_id,
+                INITIATED_BY,
                 execution_request,
                 attempt_id,
                 EventId(f"event-create-rollback-{failure_point}"),
@@ -607,7 +636,7 @@ def test_concurrent_recovery_allows_exactly_one_attempt(
     first_attempt_id = ExecutionAttemptId("attempt-concurrent-first")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    service.create(execution_id, execution_request, base_time)
+    service.create(execution_id, INITIATED_BY, execution_request, base_time)
     service.attach_initial_attempt(
         execution_id,
         first_attempt_id,
@@ -831,6 +860,15 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
 
     database = SQLiteDatabase(database_path)
     metadata.create_all(database.engine)
+    with database.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=base_time.isoformat(),
+            )
+        )
 
     provider = database.connection_provider
     service = ExecutionLifecycleApplicationService(
@@ -848,6 +886,7 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         execution_request,
         attempt_id,
         EventId("event-restart-started"),
@@ -919,6 +958,15 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
 
     database = SQLiteDatabase(database_path)
     metadata.create_all(database.engine)
+    with database.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=base_time.isoformat(),
+            )
+        )
 
     provider = database.connection_provider
     service = ExecutionLifecycleApplicationService(
@@ -936,6 +984,7 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         execution_request,
         attempt_id,
         EventId("event-interrupted-started"),
@@ -1266,6 +1315,7 @@ def test_finish_rejects_unresolved_tool_invocation(
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         execution_request,
         attempt_id,
         EventId("event-started-unresolved-finish"),
@@ -1312,6 +1362,7 @@ def test_recover_rejects_unresolved_tool_invocation(
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         execution_request,
         attempt_id,
         EventId("event-started-unresolved-recovery"),
@@ -1367,6 +1418,7 @@ def test_recover_and_start_rejects_unresolved_tool_invocation(
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         execution_request,
         attempt_id,
         EventId("event-started-unresolved-restart"),

@@ -14,6 +14,7 @@ from icm_platform.domain.executions import (
     ExecutionRequest,
     ExecutionStatus,
 )
+from icm_platform.domain.primitives import PrincipalId
 
 CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
 
@@ -33,6 +34,7 @@ def make_request() -> ExecutionRequest:
 def make_execution(**overrides: object) -> Execution:
     values: dict[str, object] = {
         "id": "execution-1",
+        "initiated_by_principal_id": PrincipalId("principal-1"),
         "request": make_request(),
         "created_at": CREATED_AT,
     }
@@ -73,6 +75,7 @@ def service() -> ExecutionService:
 def test_creates_execution(service: ExecutionService) -> None:
     execution = service.create(
         execution_id="execution-1",
+        initiated_by_principal_id=PrincipalId("principal-1"),
         request=make_request(),
         created_at=CREATED_AT,
     )

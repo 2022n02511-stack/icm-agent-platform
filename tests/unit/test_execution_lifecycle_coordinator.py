@@ -18,6 +18,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     TaskRevisionId,
 )
@@ -26,6 +27,7 @@ CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
 STARTED_AT = datetime(2026, 12, 25, 0, 1, tzinfo=UTC)
 FINISHED_AT = datetime(2026, 12, 25, 0, 2, tzinfo=UTC)
 RECOVERED_AT = datetime(2026, 12, 25, 0, 3, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 
 
 def make_request() -> ExecutionRequest:
@@ -51,6 +53,7 @@ def coordinator() -> ExecutionLifecycleCoordinator:
 def execution(coordinator: ExecutionLifecycleCoordinator):
     return coordinator.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -61,6 +64,7 @@ def test_creates_pending_execution(
 ) -> None:
     execution = coordinator.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )

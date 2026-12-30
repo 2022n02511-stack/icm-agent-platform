@@ -24,7 +24,9 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+    PrincipalId,
     ToolInvocationId,
+    ValidatedIdentifier,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
 from icm_platform.domain.tools import (
@@ -186,6 +188,7 @@ class ExecutionLifecycleApplicationService:
     def create(
         self,
         execution_id: ExecutionId,
+        initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
         request: ExecutionRequest,
         created_at: datetime,
     ) -> Execution:
@@ -193,6 +196,7 @@ class ExecutionLifecycleApplicationService:
         with self._unit_of_work(write=True):
             execution = self._coordinator.create(
                 execution_id=execution_id,
+                initiated_by_principal_id=initiated_by_principal_id,
                 request=request,
                 created_at=created_at,
             )
@@ -202,6 +206,7 @@ class ExecutionLifecycleApplicationService:
     def create_and_start(
         self,
         execution_id: ExecutionId,
+        initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
         request: ExecutionRequest,
         attempt_id: ExecutionAttemptId,
         started_event_id: EventId,
@@ -212,6 +217,7 @@ class ExecutionLifecycleApplicationService:
         with self._unit_of_work(write=True):
             execution = self._coordinator.create(
                 execution_id=execution_id,
+                initiated_by_principal_id=initiated_by_principal_id,
                 request=request,
                 created_at=created_at,
             )

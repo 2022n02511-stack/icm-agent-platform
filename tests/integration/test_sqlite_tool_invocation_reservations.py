@@ -18,6 +18,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
@@ -43,7 +44,10 @@ from icm_platform.infrastructure.persistence.repositories.events import (
 from icm_platform.infrastructure.persistence.repositories.executions import (
     SQLiteExecutionRepository,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
+
+INITIATED_BY = PrincipalId("principal-1")
 
 
 @pytest.fixture
@@ -73,6 +77,19 @@ def repositories(database):
 @pytest.fixture
 def running_attempt(database, repositories):
     """Create a persisted running execution and attempt."""
+
+    timestamp = datetime(2026, 12, 27, tzinfo=UTC)
+
+    with database.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=timestamp.isoformat(),
+            )
+        )
+
     (
         execution_repository,
         attempt_repository,
@@ -92,7 +109,6 @@ def running_attempt(database, repositories):
 
     execution_id = ExecutionId("execution-1")
     attempt_id = ExecutionAttemptId("attempt-1")
-    timestamp = datetime(2026, 12, 27, tzinfo=UTC)
 
     request = ExecutionRequest(
         agent_revision_id=AgentRevisionId("agent-revision-1"),
@@ -108,6 +124,7 @@ def running_attempt(database, repositories):
 
     service.create_and_start(
         execution_id,
+        INITIATED_BY,
         request,
         attempt_id,
         EventId("event-started"),

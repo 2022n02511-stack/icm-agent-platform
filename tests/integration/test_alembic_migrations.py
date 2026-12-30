@@ -84,6 +84,11 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "subject",
         ]
 
+        execution_columns = {
+            column["name"]: column for column in inspector.get_columns("executions")
+        }
+        assert not execution_columns["initiated_by_principal_id"]["nullable"]
+
         assert {
             "executions",
             "execution_attempts",
@@ -109,7 +114,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "e4015f8e6180"
+        assert revision == "e47f80c26aa2"
     finally:
         engine.dispose()
 
@@ -166,21 +171,24 @@ def test_execution_attempt_ownership_migration_upgrade_and_downgrade(
 
     try:
         with engine.begin() as connection:
-            connection.execute(
-                insert(executions),
+            connection.exec_driver_sql(
+                """
+                INSERT INTO executions (id, request, created_at, status)
+                VALUES (?, ?, ?, ?)
+                """,
                 [
-                    {
-                        "id": "execution-1",
-                        "request": "{}",
-                        "created_at": "2026-12-25T12:00:00+00:00",
-                        "status": "pending",
-                    },
-                    {
-                        "id": "execution-2",
-                        "request": "{}",
-                        "created_at": "2026-12-25T12:00:00+00:00",
-                        "status": "pending",
-                    },
+                    (
+                        "execution-1",
+                        "{}",
+                        "2026-12-25T12:00:00+00:00",
+                        "pending",
+                    ),
+                    (
+                        "execution-2",
+                        "{}",
+                        "2026-12-25T12:00:00+00:00",
+                        "pending",
+                    ),
                 ],
             )
             connection.execute(
@@ -204,7 +212,7 @@ def test_execution_attempt_ownership_migration_upgrade_and_downgrade(
             )
 
         # Apply the new ownership constraints to existing data.
-        command.upgrade(config, "head")
+        command.upgrade(config, "e4015f8e6180")
 
         with engine.begin() as connection:
             # A valid current-attempt reference remains accepted.

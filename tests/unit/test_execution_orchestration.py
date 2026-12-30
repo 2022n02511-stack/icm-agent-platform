@@ -33,6 +33,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
@@ -41,6 +42,7 @@ from icm_platform.domain.primitives import (
 from icm_platform.domain.runtimes import RuntimeEvent
 
 CREATED_AT = datetime(2026, 12, 27, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 EXECUTION_ID = ExecutionId("execution-1")
 ATTEMPT_ID = ExecutionAttemptId("attempt-1")
 
@@ -114,6 +116,7 @@ class FakeLifecycle:
 
         self.execution = Execution(
             id=EXECUTION_ID,
+            initiated_by_principal_id=INITIATED_BY,
             request=make_request(),
             created_at=CREATED_AT,
             status=ExecutionStatus.RUNNING,
@@ -262,6 +265,7 @@ class FakeLifecycle:
     def create_and_start(
         self,
         execution_id,
+        initiated_by_principal_id,
         request,
         attempt_id,
         started_event_id,
@@ -275,6 +279,7 @@ class FakeLifecycle:
 
         self.execution = Execution(
             id=execution_id,
+            initiated_by_principal_id=initiated_by_principal_id,
             request=request,
             created_at=created_at,
             status=ExecutionStatus.RUNNING,
@@ -380,7 +385,7 @@ def test_successful_execution_persists_activity_and_terminal_outcome(
     terminal = make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)
     runtime.events = [activity, terminal]
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert preparation.calls == 1
     assert workspace.calls == 1
@@ -403,7 +408,7 @@ def test_runtime_failure_terminal_event_is_preserved(application) -> None:
     terminal = make_event(ExecutionEventType.ATTEMPT_FAILED)
     runtime.events = [terminal]
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.FAILED
     assert lifecycle.finish_payload == terminal.payload
@@ -414,7 +419,7 @@ def test_missing_terminal_event_fails_execution(application) -> None:
     service, _, _, lifecycle, runtime = application
     runtime.events = [make_event(ExecutionEventType.OUTPUT)]
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert len(lifecycle.runtime_events) == 1
     assert lifecycle.finish_status == AttemptStatus.FAILED
@@ -429,7 +434,7 @@ def test_events_after_terminal_event_are_contract_violation(application) -> None
         make_event(ExecutionEventType.OUTPUT),
     ]
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.runtime_events == []
     assert lifecycle.finish_status == AttemptStatus.FAILED
@@ -442,7 +447,7 @@ def test_cleanup_failure_does_not_replace_terminal_outcome(application) -> None:
     runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
     runtime.error = RuntimeCleanupError("RuntimeError")
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert result.attempt.status == AttemptStatus.SUCCEEDED
@@ -453,7 +458,7 @@ def test_runtime_stream_error_without_terminal_fails_execution(application) -> N
     service, _, _, lifecycle, runtime = application
     runtime.error = RuntimeError("Runtime failed.")
 
-    result = asyncio.run(service.execute(make_request()))
+    result = asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.FAILED
     assert lifecycle.finish_payload["code"] == "runtime_execution_failed"
@@ -473,7 +478,7 @@ def test_persistence_failure_fails_attempt_and_preserves_original_error(
     lifecycle.persistence_error = persistence_error
 
     with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert exc_info.value is persistence_error
     assert lifecycle.finish_status == AttemptStatus.FAILED
@@ -491,7 +496,7 @@ def test_cancellation_before_terminal_event_finishes_as_cancelled(
     runtime.cancelled = True
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.runtime_events == [activity]
     assert lifecycle.finish_status == AttemptStatus.CANCELLED
@@ -507,7 +512,7 @@ def test_cancellation_after_terminal_event_preserves_terminal_outcome(
     runtime.cancelled = True
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.calls[-1] == "finish"
@@ -589,7 +594,7 @@ def test_initial_startup_failure_cleans_up_prepared_workspace(application) -> No
     lifecycle.startup_error = error
 
     with pytest.raises(RuntimeError, match="Initial lifecycle startup failed"):
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert workspace.cleanup_calls == [workspace.result]
     assert runtime.invocations == []
@@ -622,7 +627,7 @@ def test_workspace_cleanup_failure_does_not_mask_startup_failure(application) ->
     lifecycle.startup_error = startup_error
 
     with pytest.raises(RuntimeError, match="Lifecycle startup failed") as exc_info:
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert exc_info.value is startup_error
     assert any(
@@ -645,7 +650,7 @@ def test_finalization_failure_does_not_mask_persistence_failure(
     lifecycle.finish = lambda *args, **kwargs: (_ for _ in ()).throw(finish_error)
 
     with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert exc_info.value is persistence_error
     assert any(
@@ -680,7 +685,7 @@ def test_stream_close_failure_does_not_mask_persistence_failure(
     runtime.execute = execute_with_close_failure
 
     with pytest.raises(RuntimeError, match="Database unavailable") as exc_info:
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert exc_info.value is persistence_error
     assert any(
@@ -711,7 +716,7 @@ def test_cancellation_during_stream_close_finishes_as_cancelled(
     runtime.execute = execute_with_cancelled_close
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.CANCELLED
     assert lifecycle.finish_payload["code"] == "execution_cancelled"
@@ -740,7 +745,7 @@ def test_cancellation_during_stream_close_preserves_terminal_outcome(
     runtime.execute = execute_with_cancelled_close
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(service.execute(make_request()))
+        asyncio.run(service.execute(make_request(), INITIATED_BY))
 
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.finish_payload == runtime.events[0].payload

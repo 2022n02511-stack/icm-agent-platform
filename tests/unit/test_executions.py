@@ -15,9 +15,10 @@ from icm_platform.domain.executions import (
     ExecutionStatus,
     WorkspaceCapture,
 )
-from icm_platform.domain.primitives import FrozenObject
+from icm_platform.domain.primitives import FrozenObject, PrincipalId
 
 CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 
 
 def make_request(**overrides: object) -> ExecutionRequest:
@@ -53,6 +54,7 @@ def make_attempt(**overrides: object) -> ExecutionAttempt:
 def test_execution_has_stable_identity_and_default_status() -> None:
     execution = Execution(
         id="execution-1",
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -65,6 +67,7 @@ def test_execution_has_stable_identity_and_default_status() -> None:
 def test_execution_can_reference_current_attempt() -> None:
     execution = Execution(
         id="execution-1",
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
         status=ExecutionStatus.RUNNING,
@@ -78,6 +81,7 @@ def test_execution_can_reference_current_attempt() -> None:
 def test_execution_is_frozen() -> None:
     execution = Execution(
         id="execution-1",
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -209,6 +213,7 @@ def test_execution_preserves_original_request() -> None:
 
     execution = Execution(
         id="execution-1",
+        initiated_by_principal_id=INITIATED_BY,
         request=request,
         created_at=CREATED_AT,
     )

@@ -11,6 +11,7 @@ from icm_platform.domain.primitives import (
     ArtifactId,
     ExecutionAttemptId,
     ExecutionId,
+    PrincipalId,
 )
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
@@ -21,9 +22,11 @@ from icm_platform.infrastructure.persistence.tables import (
     execution_attempts,
     executions,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
 CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 
 
 @pytest.fixture
@@ -33,8 +36,17 @@ def database(tmp_path):
 
     with db.engine.begin() as connection:
         connection.execute(
+            insert(principals).values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at=CREATED_AT.isoformat(),
+            )
+        )
+        connection.execute(
             insert(executions).values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at=CREATED_AT.isoformat(),
                 status="succeeded",
@@ -156,6 +168,7 @@ def test_rejects_mismatched_execution_and_attempt(database, repository):
         connection.execute(
             insert(executions).values(
                 id="execution-2",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at=CREATED_AT.isoformat(),
                 status="succeeded",

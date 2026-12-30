@@ -15,6 +15,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
@@ -27,6 +28,7 @@ from icm_platform.infrastructure.persistence.repositories.executions import (
 from icm_platform.infrastructure.persistence.tables.executions import (
     execution_attempts,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
 
@@ -35,6 +37,15 @@ def database(tmp_path):
     """Create a SQLite database with the persistence schema."""
     db = SQLiteDatabase(tmp_path / "executions.db")
     metadata.create_all(db.engine)
+    with db.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id="principal-1",
+                type="human",
+                status="active",
+                created_at=datetime(2026, 12, 25, tzinfo=UTC).isoformat(),
+            )
+        )
     yield db
     db.close()
 
@@ -63,6 +74,7 @@ def execution():
 
     return Execution(
         id=ExecutionId("execution-1"),
+        initiated_by_principal_id=PrincipalId("principal-1"),
         request=request,
         created_at=datetime(2026, 12, 25, tzinfo=UTC),
         status=ExecutionStatus.PENDING,

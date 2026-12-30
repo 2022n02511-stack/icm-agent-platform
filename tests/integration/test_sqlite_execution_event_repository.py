@@ -5,12 +5,23 @@ from datetime import UTC, datetime
 import pytest
 
 from icm_platform.domain.events import ExecutionEvent, ExecutionEventType
-from icm_platform.domain.executions import ExecutionStatus
+from icm_platform.domain.executions import (
+    Execution,
+    ExecutionRequest,
+    ExecutionStatus,
+    WorkspaceCapture,
+)
 from icm_platform.domain.primitives import (
+    AgentRevisionId,
     CorrelationId,
     EventId,
     ExecutionAttemptId,
     ExecutionId,
+    ModelConfigSnapshotId,
+    PrincipalId,
+    RuntimeId,
+    RuntimeRevisionId,
+    TaskRevisionId,
     thaw_json,
 )
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
@@ -24,6 +35,7 @@ from icm_platform.infrastructure.persistence.repositories.events import (
 from icm_platform.infrastructure.persistence.repositories.executions import (
     SQLiteExecutionRepository,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
 
@@ -32,6 +44,15 @@ def database(tmp_path):
     """Create a SQLite database with the persistence schema."""
     db = SQLiteDatabase(tmp_path / "events.db")
     metadata.create_all(db.engine)
+    with db.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id="principal-1",
+                type="human",
+                status="active",
+                created_at=datetime(2026, 12, 25, tzinfo=UTC).isoformat(),
+            )
+        )
     yield db
     db.close()
 
@@ -51,18 +72,6 @@ def repositories(database):
 @pytest.fixture
 def execution():
     """Build a representative execution domain object."""
-    from icm_platform.domain.executions import (
-        Execution,
-        ExecutionRequest,
-        WorkspaceCapture,
-    )
-    from icm_platform.domain.primitives import (
-        AgentRevisionId,
-        ModelConfigSnapshotId,
-        RuntimeId,
-        RuntimeRevisionId,
-        TaskRevisionId,
-    )
 
     request = ExecutionRequest(
         agent_revision_id=AgentRevisionId("agent-revision-1"),
@@ -78,6 +87,7 @@ def execution():
 
     return Execution(
         id=ExecutionId("execution-1"),
+        initiated_by_principal_id=PrincipalId("principal-1"),
         request=request,
         created_at=datetime(2026, 12, 25, tzinfo=UTC),
         status=ExecutionStatus.PENDING,

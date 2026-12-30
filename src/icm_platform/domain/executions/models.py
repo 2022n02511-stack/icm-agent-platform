@@ -20,6 +20,7 @@ from icm_platform.domain.primitives import (
     ExecutionId,
     FrozenObject,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     RuntimeRevisionId,
     TaskRevisionId,
@@ -147,6 +148,7 @@ class Execution(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: ValidatedIdentifier[ExecutionId]
+    initiated_by_principal_id: ValidatedIdentifier[PrincipalId]
     request: ExecutionRequest
     created_at: Timestamp
     status: ExecutionStatus = ExecutionStatus.PENDING

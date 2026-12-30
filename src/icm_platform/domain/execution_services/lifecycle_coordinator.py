@@ -20,7 +20,12 @@ from icm_platform.domain.executions.models import (
     ExecutionRequest,
     ExecutionStatus,
 )
-from icm_platform.domain.primitives import ExecutionAttemptId, ExecutionId
+from icm_platform.domain.primitives import (
+    ExecutionAttemptId,
+    ExecutionId,
+    PrincipalId,
+    ValidatedIdentifier,
+)
 
 
 class ExecutionLifecycleCoordinator:
@@ -43,11 +48,13 @@ class ExecutionLifecycleCoordinator:
     def create(
         self,
         execution_id: ExecutionId,
+        initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
         request: ExecutionRequest,
         created_at: datetime,
     ) -> Execution:
         execution = self._execution_service.create(
             execution_id=execution_id,
+            initiated_by_principal_id=initiated_by_principal_id,
             request=request,
             created_at=created_at,
         )

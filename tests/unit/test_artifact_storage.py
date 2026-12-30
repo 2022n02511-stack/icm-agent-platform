@@ -18,6 +18,7 @@ from icm_platform.domain.primitives import (
     ArtifactId,
     ExecutionAttemptId,
     ExecutionId,
+    PrincipalId,
 )
 
 CREATED_AT = datetime(2026, 12, 26, tzinfo=UTC)
@@ -40,6 +41,7 @@ def make_execution(execution_id: ExecutionId = EXECUTION_ID) -> Execution:
     )
     return Execution(
         id=execution_id,
+        initiated_by_principal_id=PrincipalId("principal-1"),
         request=request,
         created_at=CREATED_AT,
     )

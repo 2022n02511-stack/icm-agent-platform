@@ -15,7 +15,9 @@ from icm_platform.domain.executions.models import (
 from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
+    PrincipalId,
     Timestamp,
+    ValidatedIdentifier,
 )
 
 _ATTEMPT_TO_EXECUTION_STATUS = {
@@ -38,12 +40,14 @@ class ExecutionService:
     def create(
         self,
         execution_id: ExecutionId,
+        initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
         request: ExecutionRequest,
         created_at: Timestamp,
     ) -> Execution:
         """Create a new pending execution."""
         return Execution(
             id=execution_id,
+            initiated_by_principal_id=initiated_by_principal_id,
             request=request,
             created_at=created_at,
         )
@@ -77,6 +81,7 @@ class ExecutionService:
 
         return Execution(
             id=execution.id,
+            initiated_by_principal_id=execution.initiated_by_principal_id,
             request=execution.request,
             created_at=execution.created_at,
             status=execution.status,
@@ -199,6 +204,7 @@ class ExecutionService:
         """Create an updated immutable execution."""
         return Execution(
             id=execution.id,
+            initiated_by_principal_id=execution.initiated_by_principal_id,
             request=execution.request,
             created_at=execution.created_at,
             status=status,

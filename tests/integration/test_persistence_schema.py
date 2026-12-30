@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 
+from icm_platform.domain.primitives import PrincipalId
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.tables import (
@@ -15,6 +16,9 @@ from icm_platform.infrastructure.persistence.tables import (
     task_revisions,
     tasks,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
+
+INITIATED_BY = PrincipalId("principal-1")
 
 
 @pytest.fixture
@@ -22,6 +26,17 @@ def database(tmp_path):
     """Create a database with the persistence schema."""
     db = SQLiteDatabase(tmp_path / "schema.db")
     metadata.create_all(db.engine)
+
+    with db.engine.begin() as connection:
+        connection.execute(
+            principals.insert().values(
+                id=INITIATED_BY,
+                type="human",
+                status="active",
+                created_at="2026-12-25T12:00:00+00:00",
+            )
+        )
+
     yield db
     db.close()
 
@@ -48,6 +63,7 @@ def test_attempt_number_is_unique_per_execution(database):
         connection.execute(
             executions.insert().values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at="2026-12-25T12:00:00+00:00",
                 status="pending",
@@ -81,6 +97,7 @@ def test_event_sequence_is_unique_per_execution(database):
         connection.execute(
             executions.insert().values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at="2026-12-25T12:00:00+00:00",
                 status="pending",
@@ -142,6 +159,7 @@ def test_event_references_existing_attempt(database):
         connection.execute(
             executions.insert().values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at="2026-12-25T12:00:00+00:00",
                 status="pending",
@@ -263,6 +281,7 @@ def test_event_cannot_reference_attempt_from_another_execution(database):
             connection.execute(
                 executions.insert().values(
                     id=execution_id,
+                    initiated_by_principal_id=INITIATED_BY,
                     request="{}",
                     created_at="2026-12-25T12:00:00+00:00",
                     status="pending",
@@ -300,6 +319,7 @@ def test_execution_current_attempt_must_belong_to_same_execution(database):
             connection.execute(
                 executions.insert().values(
                     id=execution_id,
+                    initiated_by_principal_id=INITIATED_BY,
                     request="{}",
                     created_at="2026-12-25T12:00:00+00:00",
                     status="pending",
@@ -330,6 +350,7 @@ def test_execution_current_attempt_must_exist(database):
         connection.execute(
             executions.insert().values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at="2026-12-25T12:00:00+00:00",
                 status="pending",
@@ -351,6 +372,7 @@ def test_recovery_reference_must_belong_to_same_execution(database):
             connection.execute(
                 executions.insert().values(
                     id=execution_id,
+                    initiated_by_principal_id=INITIATED_BY,
                     request="{}",
                     created_at="2026-12-25T12:00:00+00:00",
                     status="pending",
@@ -397,6 +419,7 @@ def test_recovery_reference_accepts_attempt_from_same_execution(database):
         connection.execute(
             executions.insert().values(
                 id="execution-1",
+                initiated_by_principal_id=INITIATED_BY,
                 request="{}",
                 created_at="2026-12-25T12:00:00+00:00",
                 status="pending",

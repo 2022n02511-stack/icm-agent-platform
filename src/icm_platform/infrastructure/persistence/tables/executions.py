@@ -17,6 +17,12 @@ executions = Table(
     "executions",
     metadata,
     Column("id", String(255), primary_key=True),
+    Column(
+        "initiated_by_principal_id",
+        String(255),
+        ForeignKey("principals.id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
     Column("request", Text, nullable=False),
     Column("created_at", String(40), nullable=False),
     Column("status", String(32), nullable=False),

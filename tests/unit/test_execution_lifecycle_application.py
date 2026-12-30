@@ -25,6 +25,7 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     ModelConfigSnapshotId,
+    PrincipalId,
     RuntimeId,
     TaskRevisionId,
     ToolInvocationId,
@@ -39,6 +40,7 @@ CREATED_AT = datetime(2026, 12, 25, tzinfo=UTC)
 STARTED_AT = datetime(2026, 12, 25, 0, 1, tzinfo=UTC)
 FINISHED_AT = datetime(2026, 12, 25, 0, 2, tzinfo=UTC)
 RECOVERED_AT = datetime(2026, 12, 25, 0, 3, tzinfo=UTC)
+INITIATED_BY = PrincipalId("principal-1")
 
 
 def make_request() -> ExecutionRequest:
@@ -220,6 +222,7 @@ def test_creates_and_persists_execution(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -236,6 +239,7 @@ def test_attaches_and_persists_initial_attempt(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -257,6 +261,7 @@ def test_starts_attempt_and_persists_started_event(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -289,6 +294,7 @@ def test_finishes_attempt_and_persists_terminal_event(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -326,6 +332,7 @@ def test_rolls_back_all_persistence_when_event_save_fails(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -364,6 +371,7 @@ def test_rejects_initial_attempt_when_persisted_history_is_invalid(
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -394,6 +402,7 @@ def test_recovers_interrupted_execution_and_persists_new_attempt(
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -443,6 +452,7 @@ def test_records_runtime_activity_event(application) -> None:
 
     execution = service.create(
         ExecutionId("execution-1"),
+        INITIATED_BY,
         make_request(),
         CREATED_AT,
     )
@@ -480,7 +490,9 @@ def test_records_runtime_activity_event(application) -> None:
 def test_rejects_runtime_event_from_non_current_attempt(application) -> None:
     service, _, _, events, unit_of_work = application
 
-    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    execution = service.create(
+        ExecutionId("execution-1"), INITIATED_BY, make_request(), CREATED_AT
+    )
     service.attach_initial_attempt(
         execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
     )
@@ -515,7 +527,9 @@ def test_rejects_runtime_event_from_non_current_attempt(application) -> None:
 def test_rejects_runtime_lifecycle_events(application, event_type) -> None:
     service, _, _, events, unit_of_work = application
 
-    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    execution = service.create(
+        ExecutionId("execution-1"), INITIATED_BY, make_request(), CREATED_AT
+    )
     service.attach_initial_attempt(
         execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
     )
@@ -547,7 +561,9 @@ def test_rejects_runtime_lifecycle_events(application, event_type) -> None:
 def test_rejects_runtime_approval_events(application, event_type) -> None:
     service, _, _, events, unit_of_work = application
 
-    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    execution = service.create(
+        ExecutionId("execution-1"), INITIATED_BY, make_request(), CREATED_AT
+    )
     service.attach_initial_attempt(
         execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
     )
@@ -572,7 +588,9 @@ def test_rejects_runtime_approval_events(application, event_type) -> None:
 def test_preserves_terminal_payload(application) -> None:
     service, _, _, events, _ = application
 
-    execution = service.create(ExecutionId("execution-1"), make_request(), CREATED_AT)
+    execution = service.create(
+        ExecutionId("execution-1"), INITIATED_BY, make_request(), CREATED_AT
+    )
     service.attach_initial_attempt(
         execution.id, ExecutionAttemptId("attempt-1"), CREATED_AT
     )
@@ -607,6 +625,7 @@ def test_get_execution_returns_persisted_execution(application) -> None:
 
     execution = service.create(
         execution_id=ExecutionId("execution-1"),
+        initiated_by_principal_id=INITIATED_BY,
         request=make_request(),
         created_at=CREATED_AT,
     )
@@ -625,6 +644,7 @@ def test_recovery_and_start_roll_back_atomically_when_event_save_fails(
 
     execution = service.create(
         ExecutionId("execution-1"),
+        INITIATED_BY,
         make_request(),
         CREATED_AT,
     )
@@ -682,6 +702,7 @@ def prepare_interrupted_execution(application):
 
     execution = service.create(
         ExecutionId("execution-1"),
+        INITIATED_BY,
         make_request(),
         CREATED_AT,
     )
@@ -747,6 +768,7 @@ def test_rejects_reconciliation_for_running_execution(application) -> None:
 
     execution = service.create(
         ExecutionId("execution-1"),
+        INITIATED_BY,
         make_request(),
         CREATED_AT,
     )

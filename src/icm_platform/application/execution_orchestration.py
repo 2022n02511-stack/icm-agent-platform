@@ -34,6 +34,8 @@ from icm_platform.domain.primitives import (
     ExecutionAttemptId,
     ExecutionId,
     FrozenObject,
+    PrincipalId,
+    ValidatedIdentifier,
     freeze_json,
     utc_now,
 )
@@ -88,7 +90,11 @@ class ExecutionOrchestrationApplicationService:
         self._event_id_factory = event_id_factory
         self._clock = clock
 
-    async def execute(self, request: ExecutionRequest) -> ExecutionResult:
+    async def execute(
+        self,
+        request: ExecutionRequest,
+        initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
+    ) -> ExecutionResult:
         """Prepare and execute one attempt, persisting its complete lifecycle."""
         resolved_context = self._execution_preparation.prepare(request)
 
@@ -107,6 +113,7 @@ class ExecutionOrchestrationApplicationService:
         try:
             self._lifecycle.create_and_start(
                 execution_id,
+                initiated_by_principal_id,
                 request,
                 attempt_id,
                 self._event_id_factory(),

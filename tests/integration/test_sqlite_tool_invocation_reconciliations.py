@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from icm_platform.domain.primitives import PrincipalId
 from icm_platform.domain.tools import (
     ToolInvocationReconciliation,
     ToolInvocationReservation,
@@ -22,7 +23,10 @@ from icm_platform.infrastructure.persistence.tables import (
     execution_attempts,
     executions,
 )
+from icm_platform.infrastructure.persistence.tables.identities import principals
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
+
+INITIATED_BY = PrincipalId("principal-1")
 
 
 @pytest.fixture
@@ -50,8 +54,18 @@ def create_parent_attempt(database) -> None:
     timestamp = datetime(2026, 12, 29, tzinfo=UTC).isoformat()
 
     connection.execute(
+        principals.insert().values(
+            id=INITIATED_BY,
+            type="human",
+            status="active",
+            created_at=timestamp,
+        )
+    )
+
+    connection.execute(
         executions.insert().values(
             id="execution-1",
+            initiated_by_principal_id=INITIATED_BY,
             request="{}",
             created_at=timestamp,
             status="running",

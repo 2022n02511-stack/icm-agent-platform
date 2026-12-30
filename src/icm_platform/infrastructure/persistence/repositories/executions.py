@@ -8,7 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.engine import Row
 
 from icm_platform.domain.executions import Execution, ExecutionRequest
-from icm_platform.domain.primitives import ExecutionId, thaw_json
+from icm_platform.domain.primitives import (
+    ExecutionId,
+    thaw_json,
+)
 from icm_platform.infrastructure.persistence.connection_provider import (
     SQLiteConnectionProvider,
 )
@@ -37,6 +40,7 @@ class SQLiteExecutionRepository:
 
         values = {
             "id": str(execution.id),
+            "initiated_by_principal_id": str(execution.initiated_by_principal_id),
             "request": json.dumps(
                 {
                     "agent_revision_id": str(execution.request.agent_revision_id),
@@ -96,6 +100,7 @@ class SQLiteExecutionRepository:
 
         return Execution(
             id=values["id"],
+            initiated_by_principal_id=values["initiated_by_principal_id"],
             request=ExecutionRequest.model_validate(json.loads(values["request"])),
             created_at=datetime.fromisoformat(values["created_at"]),
             status=values["status"],
