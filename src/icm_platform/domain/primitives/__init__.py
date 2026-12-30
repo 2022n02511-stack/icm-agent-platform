@@ -3,6 +3,7 @@
 from icm_platform.domain.primitives.identifiers import (
     AgentId,
     AgentRevisionId,
+    ApprovalRequestId,
     ArtifactId,
     CheckpointId,
     CorrelationId,
@@ -58,6 +59,7 @@ __all__ = [
     "WorkspaceSnapshotId",
     "ToolId",
     "ToolInvocationId",
+    "ApprovalRequestId",
     "ensure_utc",
     "freeze_json",
     "thaw_json",

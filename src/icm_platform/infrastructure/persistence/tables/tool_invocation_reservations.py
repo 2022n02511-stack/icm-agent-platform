@@ -1,6 +1,6 @@
 """SQLAlchemy Core table for tool invocation reservations."""
 
-from sqlalchemy import Column, ForeignKeyConstraint, String, Table
+from sqlalchemy import Column, ForeignKeyConstraint, String, Table, UniqueConstraint
 
 from icm_platform.infrastructure.persistence.metadata import metadata
 
@@ -17,5 +17,11 @@ tool_invocation_reservations = Table(
         ["execution_attempts.execution_id", "execution_attempts.id"],
         name="fk_tool_invocation_reservation_attempt",
         ondelete="CASCADE",
+    ),
+    UniqueConstraint(
+        "id",
+        "execution_id",
+        "attempt_id",
+        name="uq_tool_invocation_reservation_scope",
     ),
 )

@@ -35,5 +35,6 @@ ProviderId = NewType("ProviderId", str)
 
 ToolId = NewType("ToolId", str)
 ToolInvocationId = NewType("ToolInvocationId", str)
+ApprovalRequestId = NewType("ApprovalRequestId", str)
 
 PrincipalId = NewType("PrincipalId", str)
