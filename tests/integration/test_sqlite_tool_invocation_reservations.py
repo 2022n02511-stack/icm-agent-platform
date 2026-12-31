@@ -30,10 +30,16 @@ from icm_platform.domain.tools import (
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories import (
+    tool_approval_requests as approval_repository,
+)
+from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reconciliations as reconciliation_repository,
 )
 from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservation_repository,
+)
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_snapshots as snapshot_repository,
 )
 from icm_platform.infrastructure.persistence.repositories.attempts import (
     SQLiteExecutionAttemptRepository,
@@ -71,6 +77,8 @@ def repositories(database):
         reconciliation_repository.SQLiteToolInvocationReconciliationRepository(
             provider
         ),
+        approval_repository.SQLiteToolApprovalRequestRepository(provider),
+        snapshot_repository.SQLiteToolInvocationSnapshotRepository(provider),
     )
 
 
@@ -96,6 +104,8 @@ def running_attempt(database, repositories):
         event_repository,
         _,
         _,
+        _,
+        _,
     ) = repositories
 
     service = ExecutionLifecycleApplicationService(
@@ -104,6 +114,8 @@ def running_attempt(database, repositories):
         event_repository=event_repository,
         tool_invocation_reservation_repository=repositories[3],
         tool_invocation_reconciliation_repository=repositories[4],
+        tool_invocation_snapshot_repository=repositories[6],
+        tool_approval_request_repository=repositories[5],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 

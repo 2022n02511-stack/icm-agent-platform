@@ -42,10 +42,16 @@ from icm_platform.domain.tools import (
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories import (
+    tool_approval_requests as approvals,
+)
+from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reconciliations as reconciliations,
 )
 from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservations,
+)
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_snapshots as snapshots,
 )
 from icm_platform.infrastructure.persistence.repositories.attempts import (
     SQLiteExecutionAttemptRepository,
@@ -95,6 +101,8 @@ def repositories(database):
         SQLiteExecutionEventRepository(provider),
         reservations.SQLiteToolInvocationReservationRepository(provider),
         reconciliations.SQLiteToolInvocationReconciliationRepository(provider),
+        approvals.SQLiteToolApprovalRequestRepository(provider),
+        snapshots.SQLiteToolInvocationSnapshotRepository(provider),
     )
 
 
@@ -107,6 +115,8 @@ def service(database, repositories):
         event_repository=repositories[2],
         tool_invocation_reservation_repository=repositories[3],
         tool_invocation_reconciliation_repository=repositories[4],
+        tool_approval_request_repository=repositories[5],
+        tool_invocation_snapshot_repository=repositories[6],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -216,7 +226,7 @@ def test_execution_lifecycle_persists_across_transactions(
     assert finished_execution.status == ExecutionStatus.SUCCEEDED
     assert finished_attempt.status == AttemptStatus.SUCCEEDED
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     # Read everything again in a separate transaction.
     with SQLiteUnitOfWork(database)():
@@ -280,7 +290,7 @@ def test_finish_rolls_back_state_when_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _, _, _ = repositories
+    execution_repository, attempt_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -337,7 +347,7 @@ def test_recovery_persists_new_attempt_and_preserves_history(
     assert recovered_attempt.status == AttemptStatus.PENDING
     assert recovered_attempt.recovered_from_attempt_id == first_attempt_id
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -383,7 +393,7 @@ def test_recovery_rolls_back_new_attempt_when_execution_persistence_fails(
         base_time + timedelta(seconds=3),
     )
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
     original_save = execution_repository.save
 
     def fail_on_recovery_update(execution):
@@ -461,7 +471,7 @@ def test_recovery_and_start_persist_atomically(
         base_time + timedelta(seconds=5),
     )
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -541,7 +551,7 @@ def test_recovery_and_start_rolls_back_when_started_event_persistence_fails(
 
     event_repository.save = original_save
 
-    execution_repository, attempt_repository, _, _, _ = repositories
+    execution_repository, attempt_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -574,7 +584,7 @@ def test_create_and_start_rolls_back_on_persistence_failure(
     attempt_id = ExecutionAttemptId(f"attempt-create-rollback-{failure_point}")
     base_time = datetime(2026, 12, 25, tzinfo=UTC)
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     if failure_point == "attempt":
         original_save = attempt_repository.save
@@ -684,7 +694,7 @@ def test_concurrent_recovery_allows_exactly_one_attempt(
         "success",
     ]
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -819,7 +829,7 @@ def test_concurrent_runtime_event_and_finish_preserve_terminal_order(
     assert "finished" in outcomes
     assert outcomes.count("event-recorded") + outcomes.count("event-rejected") == 1
 
-    execution_repository, attempt_repository, event_repository, _, _ = repositories
+    execution_repository, attempt_repository, event_repository, *_ = repositories
 
     with SQLiteUnitOfWork(database)():
         persisted_execution = execution_repository.get(execution_id)
@@ -881,6 +891,12 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
         tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
             provider
         ),
+        tool_invocation_snapshot_repository=snapshots.SQLiteToolInvocationSnapshotRepository(
+            provider
+        ),
+        tool_approval_request_repository=approvals.SQLiteToolApprovalRequestRepository(
+            provider
+        ),
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -910,6 +926,12 @@ def test_running_execution_cannot_be_recovered_after_database_restart(
                 provider
             ),
             tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
+                provider
+            ),
+            tool_invocation_snapshot_repository=snapshots.SQLiteToolInvocationSnapshotRepository(
+                provider
+            ),
+            tool_approval_request_repository=approvals.SQLiteToolApprovalRequestRepository(
                 provider
             ),
             event_repository=event_repository,
@@ -978,6 +1000,12 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
         tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
             provider
         ),
+        tool_invocation_snapshot_repository=snapshots.SQLiteToolInvocationSnapshotRepository(
+            provider
+        ),
+        tool_approval_request_repository=approvals.SQLiteToolApprovalRequestRepository(
+            provider
+        ),
         event_repository=SQLiteExecutionEventRepository(provider),
         unit_of_work=SQLiteUnitOfWork(database),
     )
@@ -1015,6 +1043,12 @@ def test_interrupted_execution_can_be_recovered_after_database_restart(
                 provider
             ),
             tool_invocation_reconciliation_repository=reconciliations.SQLiteToolInvocationReconciliationRepository(
+                provider
+            ),
+            tool_invocation_snapshot_repository=snapshots.SQLiteToolInvocationSnapshotRepository(
+                provider
+            ),
+            tool_approval_request_repository=approvals.SQLiteToolApprovalRequestRepository(
                 provider
             ),
             event_repository=event_repository,

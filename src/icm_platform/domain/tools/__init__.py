@@ -17,6 +17,7 @@ from icm_platform.domain.tools.reservations import (
     ToolInvocationReservation,
     ToolInvocationStatus,
 )
+from icm_platform.domain.tools.snapshots import ToolInvocationSnapshot
 
 from .reconciliation import ToolInvocationReconciliation
 
@@ -31,4 +32,5 @@ __all__ = [
     "ToolInvocationReservation",
     "ToolInvocationStatus",
     "ToolInvocationReconciliation",
+    "ToolInvocationSnapshot",
 ]

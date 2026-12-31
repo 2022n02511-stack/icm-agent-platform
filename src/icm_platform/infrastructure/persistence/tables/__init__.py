@@ -29,6 +29,9 @@ from icm_platform.infrastructure.persistence.tables.tasks import (
 from icm_platform.infrastructure.persistence.tables.tool_approval_requests import (
     tool_approval_requests,
 )
+from icm_platform.infrastructure.persistence.tables.tool_invocation_snapshots import (
+    tool_invocation_snapshots,
+)
 from icm_platform.infrastructure.persistence.tables.tools import tools
 from icm_platform.infrastructure.persistence.tables.workspaces import (
     workspace_snapshot_files,
@@ -59,6 +62,7 @@ __all__ = [
     "tool_invocation_reservations",
     "tool_invocation_reconciliations",
     "tool_approval_requests",
+    "tool_invocation_snapshots",
     "external_identities",
     "principals",
 ]

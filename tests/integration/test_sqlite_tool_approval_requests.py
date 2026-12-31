@@ -40,6 +40,9 @@ from icm_platform.infrastructure.persistence.repositories import (
 from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservation_repository,
 )
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_snapshots as snapshots,
+)
 from icm_platform.infrastructure.persistence.repositories.attempts import (
     SQLiteExecutionAttemptRepository,
 )
@@ -110,7 +113,7 @@ def running_attempt(database, repositories):
         )
 
     (
-        _,
+        approval_repository,
         reservation_repository,
         _,
         execution_repository,
@@ -119,12 +122,18 @@ def running_attempt(database, repositories):
         reconciliation_repository,
     ) = repositories
 
+    provider = database.connection_provider
+
     service = ExecutionLifecycleApplicationService(
         execution_repository=execution_repository,
         attempt_repository=attempt_repository,
         event_repository=event_repository,
         tool_invocation_reservation_repository=reservation_repository,
         tool_invocation_reconciliation_repository=reconciliation_repository,
+        tool_invocation_snapshot_repository=snapshots.SQLiteToolInvocationSnapshotRepository(
+            provider
+        ),
+        tool_approval_request_repository=approval_repository,
         unit_of_work=SQLiteUnitOfWork(database),
     )
 

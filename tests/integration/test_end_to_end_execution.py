@@ -57,10 +57,16 @@ from icm_platform.domain.workspaces import Workspace
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
 from icm_platform.infrastructure.persistence.repositories import (
+    tool_approval_requests as approvals,
+)
+from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reconciliations as reconciliations,
 )
 from icm_platform.infrastructure.persistence.repositories import (
     tool_invocation_reservations as reservations,
+)
+from icm_platform.infrastructure.persistence.repositories import (
+    tool_invocation_snapshots as snapshots,
 )
 from icm_platform.infrastructure.persistence.repositories.agents import (
     SQLiteAgentRepository,
@@ -473,6 +479,12 @@ def test_executes_and_persists_complete_langgraph_execution(
             reconciliations.SQLiteToolInvocationReconciliationRepository(
                 connection_provider
             )
+        ),
+        tool_invocation_snapshot_repository=(
+            snapshots.SQLiteToolInvocationSnapshotRepository(connection_provider)
+        ),
+        tool_approval_request_repository=(
+            approvals.SQLiteToolApprovalRequestRepository(connection_provider)
         ),
         event_repository=event_repository,
         unit_of_work=unit_of_work,

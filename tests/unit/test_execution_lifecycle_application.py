@@ -20,6 +20,7 @@ from icm_platform.domain.executions import (
 )
 from icm_platform.domain.primitives import (
     AgentRevisionId,
+    ApprovalRequestId,
     CorrelationId,
     EventId,
     ExecutionAttemptId,
@@ -28,10 +29,15 @@ from icm_platform.domain.primitives import (
     PrincipalId,
     RuntimeId,
     TaskRevisionId,
+    ToolId,
     ToolInvocationId,
 )
 from icm_platform.domain.tools import (
+    ToolApprovalRequest,
+    ToolApprovalStatus,
+    ToolInvocation,
     ToolInvocationReservation,
+    ToolInvocationSnapshot,
     ToolInvocationStatus,
 )
 from icm_platform.domain.tools.reconciliation import ToolInvocationReconciliation
@@ -41,6 +47,78 @@ STARTED_AT = datetime(2026, 12, 25, 0, 1, tzinfo=UTC)
 FINISHED_AT = datetime(2026, 12, 25, 0, 2, tzinfo=UTC)
 RECOVERED_AT = datetime(2026, 12, 25, 0, 3, tzinfo=UTC)
 INITIATED_BY = PrincipalId("principal-1")
+
+
+class InMemoryToolInvocationSnapshotRepository:
+    def __init__(self) -> None:
+        self.items = {}
+
+    def get(self, invocation_id):
+        return self.items.get(invocation_id)
+
+    def create(self, snapshot) -> None:
+        if snapshot.invocation_id in self.items:
+            raise ValueError("Snapshot already exists.")
+        self.items[snapshot.invocation_id] = snapshot
+
+
+class InMemoryToolApprovalRequestRepository:
+    def __init__(self) -> None:
+        self.items = {}
+
+    def get_by_invocation(self, invocation_id):
+        return next(
+            (
+                request
+                for request in self.items.values()
+                if request.invocation_id == invocation_id
+            ),
+            None,
+        )
+
+    def create(self, request) -> None:
+        if self.get_by_invocation(request.invocation_id) is not None:
+            raise ValueError("Approval request already exists.")
+        self.items[request.id] = request
+
+    def resolve(self, request) -> None:
+        current = self.items.get(request.id)
+        if current is None or current.status != ToolApprovalStatus.PENDING:
+            raise ValueError("Approval request does not exist or is already resolved.")
+        if request.status == ToolApprovalStatus.PENDING:
+            raise ValueError("Approval request must be resolved.")
+        self.items[request.id] = request
+
+
+def prepare_pending_approval(application):
+    service, executions, attempts, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    service.reserve_tool_invocation_for_approval(
+        execution_id=execution.id,
+        attempt_id=reservation.attempt_id,
+        invocation=invocation,
+        reservation=reservation,
+        snapshot=snapshot,
+        approval_request=approval,
+        tool_call_event_id=EventId("event-tool-call"),
+        approval_event_id=EventId("event-approval-requested"),
+    )
+
+    return service, reservation, approval, events, unit_of_work
 
 
 def make_request() -> ExecutionRequest:
@@ -159,12 +237,16 @@ class InMemoryUnitOfWork:
         events: InMemoryEventRepository,
         reservations: InMemoryToolInvocationReservationRepository,
         reconciliations: InMemoryToolInvocationReconciliationRepository,
+        snapshots: InMemoryToolInvocationSnapshotRepository,
+        approvals: InMemoryToolApprovalRequestRepository,
     ) -> None:
         self.executions = executions
         self.attempts = attempts
         self.events = events
         self.reservations = reservations
         self.reconciliations = reconciliations
+        self.snapshots = snapshots
+        self.approvals = approvals
         self.commits = 0
         self.rollbacks = 0
 
@@ -175,6 +257,8 @@ class InMemoryUnitOfWork:
         event_snapshot = self.events.items.copy()
         reservation_snapshot = self.reservations.items.copy()
         reconciliation_snapshot = self.reconciliations.items.copy()
+        invocation_snapshot = self.snapshots.items.copy()
+        approval_snapshot = self.approvals.items.copy()
 
         try:
             yield
@@ -184,6 +268,8 @@ class InMemoryUnitOfWork:
             self.events.items = event_snapshot
             self.reservations.items = reservation_snapshot
             self.reconciliations.items = reconciliation_snapshot
+            self.snapshots.items = invocation_snapshot
+            self.approvals.items = approval_snapshot
             self.rollbacks += 1
             raise
         else:
@@ -197,12 +283,16 @@ def application():
     events = InMemoryEventRepository()
     reservations = InMemoryToolInvocationReservationRepository()
     reconciliations = InMemoryToolInvocationReconciliationRepository()
+    snapshots = InMemoryToolInvocationSnapshotRepository()
+    approvals = InMemoryToolApprovalRequestRepository()
     unit_of_work = InMemoryUnitOfWork(
         executions,
         attempts,
         events,
         reservations,
         reconciliations,
+        snapshots,
+        approvals,
     )
 
     service = ExecutionLifecycleApplicationService(
@@ -210,6 +300,8 @@ def application():
         attempt_repository=attempts,
         tool_invocation_reservation_repository=reservations,
         tool_invocation_reconciliation_repository=reconciliations,
+        tool_invocation_snapshot_repository=snapshots,
+        tool_approval_request_repository=approvals,
         event_repository=events,
         unit_of_work=unit_of_work,
     )
@@ -724,6 +816,424 @@ def prepare_interrupted_execution(application):
     )
 
     return service, executions, attempts, events, unit_of_work
+
+
+def make_approval_invocation():
+    invocation = ToolInvocation(
+        execution_id=ExecutionId("execution-1"),
+        tool_id=ToolId("tool-1"),
+        operation="write",
+        arguments={"content": "sensitive"},
+    )
+    reservation = ToolInvocationReservation(
+        id=ToolInvocationId("invocation-1"),
+        execution_id=ExecutionId("execution-1"),
+        attempt_id=ExecutionAttemptId("attempt-1"),
+        correlation_id=CorrelationId("correlation-1"),
+        status=ToolInvocationStatus.RESERVED,
+    )
+    snapshot = ToolInvocationSnapshot(
+        invocation_id=reservation.id,
+        execution_id=reservation.execution_id,
+        attempt_id=reservation.attempt_id,
+        storage_ref="sha256:encrypted-content",
+        encryption_key_ref="env://ICM_SNAPSHOT_KEY",
+        format_version=1,
+        created_at=STARTED_AT,
+    )
+    approval = ToolApprovalRequest(
+        id=ApprovalRequestId("approval-1"),
+        invocation_id=reservation.id,
+        execution_id=reservation.execution_id,
+        attempt_id=reservation.attempt_id,
+        tool_id=invocation.tool_id,
+        operation=invocation.operation,
+        requested_by_principal_id=INITIATED_BY,
+        created_at=FINISHED_AT,
+    )
+    return invocation, reservation, snapshot, approval
+
+
+def test_reserves_tool_invocation_for_approval_atomically(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+
+    tool_call_event, approval_event = service.reserve_tool_invocation_for_approval(
+        execution_id=execution.id,
+        attempt_id=reservation.attempt_id,
+        invocation=invocation,
+        reservation=reservation,
+        snapshot=snapshot,
+        approval_request=approval,
+        tool_call_event_id=EventId("event-tool-call"),
+        approval_event_id=EventId("event-approval-requested"),
+    )
+
+    assert service._tool_invocation_reservations.get(reservation.id) == reservation
+    assert service._tool_invocation_snapshots.get(reservation.id) == snapshot
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) == approval
+    assert tool_call_event.event_type == ExecutionEventType.TOOL_CALL
+    assert approval_event.event_type == ExecutionEventType.HUMAN_APPROVAL_REQUESTED
+
+    history = events.list_by_execution(execution.id)
+    assert [event.event_type for event in history] == [
+        ExecutionEventType.ATTEMPT_STARTED,
+        ExecutionEventType.TOOL_CALL,
+        ExecutionEventType.HUMAN_APPROVAL_REQUESTED,
+    ]
+    assert all("sensitive" not in str(event.payload) for event in history)
+    assert unit_of_work.commits == 4
+
+
+def test_rolls_back_tool_invocation_when_approval_event_persistence_fails(
+    application,
+) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    original_events = events.list_by_execution(execution.id)
+    original_save = events.save
+
+    def fail_on_approval_event(event) -> None:
+        if event.event_type == ExecutionEventType.HUMAN_APPROVAL_REQUESTED:
+            raise RuntimeError("Approval event persistence failed.")
+        original_save(event)
+
+    events.save = fail_on_approval_event
+
+    with pytest.raises(RuntimeError, match="Approval event persistence failed"):
+        service.reserve_tool_invocation_for_approval(
+            execution_id=execution.id,
+            attempt_id=reservation.attempt_id,
+            invocation=invocation,
+            reservation=reservation,
+            snapshot=snapshot,
+            approval_request=approval,
+            tool_call_event_id=EventId("event-tool-call"),
+            approval_event_id=EventId("event-approval-requested"),
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id) is None
+    assert service._tool_invocation_snapshots.get(reservation.id) is None
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) is None
+    assert events.list_by_execution(execution.id) == original_events
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_approval_request_from_different_principal(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    approval = approval.model_copy(
+        update={"requested_by_principal_id": PrincipalId("principal-other")}
+    )
+
+    with pytest.raises(ValueError, match="execution initiator"):
+        service.reserve_tool_invocation_for_approval(
+            execution_id=execution.id,
+            attempt_id=reservation.attempt_id,
+            invocation=invocation,
+            reservation=reservation,
+            snapshot=snapshot,
+            approval_request=approval,
+            tool_call_event_id=EventId("event-tool-call"),
+            approval_event_id=EventId("event-approval-requested"),
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id) is None
+    assert service._tool_invocation_snapshots.get(reservation.id) is None
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) is None
+    assert len(events.list_by_execution(execution.id)) == 1
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_snapshot_with_mismatched_invocation_scope(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    snapshot = snapshot.model_copy(
+        update={"execution_id": ExecutionId("execution-other")}
+    )
+
+    with pytest.raises(ValueError, match="snapshot"):
+        service.reserve_tool_invocation_for_approval(
+            execution_id=execution.id,
+            attempt_id=reservation.attempt_id,
+            invocation=invocation,
+            reservation=reservation,
+            snapshot=snapshot,
+            approval_request=approval,
+            tool_call_event_id=EventId("event-tool-call"),
+            approval_event_id=EventId("event-approval-requested"),
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id) is None
+    assert service._tool_invocation_snapshots.get(reservation.id) is None
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) is None
+    assert len(events.list_by_execution(execution.id)) == 1
+    assert unit_of_work.rollbacks == 0
+
+
+def test_rejects_duplicate_invocation_snapshot(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    service._tool_invocation_snapshots.create(snapshot)
+    original_events = events.list_by_execution(execution.id)
+
+    with pytest.raises(ValueError, match="snapshot already exists"):
+        service.reserve_tool_invocation_for_approval(
+            execution_id=execution.id,
+            attempt_id=reservation.attempt_id,
+            invocation=invocation,
+            reservation=reservation,
+            snapshot=snapshot,
+            approval_request=approval,
+            tool_call_event_id=EventId("event-tool-call"),
+            approval_event_id=EventId("event-approval-requested"),
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id) is None
+    assert service._tool_invocation_snapshots.get(reservation.id) == snapshot
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) is None
+    assert events.list_by_execution(execution.id) == original_events
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_duplicate_approval_request(application) -> None:
+    service, _, _, events, unit_of_work = application
+
+    execution = service.create(
+        ExecutionId("execution-1"),
+        INITIATED_BY,
+        make_request(),
+        CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution.id,
+        ExecutionAttemptId("attempt-1"),
+        CREATED_AT,
+    )
+    service.start(execution.id, EventId("event-started"), STARTED_AT)
+
+    invocation, reservation, snapshot, approval = make_approval_invocation()
+    service._tool_approval_requests.create(approval)
+    original_events = events.list_by_execution(execution.id)
+
+    with pytest.raises(ValueError, match="Approval request already exists"):
+        service.reserve_tool_invocation_for_approval(
+            execution_id=execution.id,
+            attempt_id=reservation.attempt_id,
+            invocation=invocation,
+            reservation=reservation,
+            snapshot=snapshot,
+            approval_request=approval,
+            tool_call_event_id=EventId("event-tool-call"),
+            approval_event_id=EventId("event-approval-requested"),
+        )
+
+    assert service._tool_invocation_reservations.get(reservation.id) is None
+    assert service._tool_invocation_snapshots.get(reservation.id) is None
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) == approval
+    assert events.list_by_execution(execution.id) == original_events
+    assert unit_of_work.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "decision",
+    ["approve", "reject"],
+)
+def test_resolves_tool_approval_without_resolving_invocation(
+    application, decision
+) -> None:
+    service, reservation, approval, events, unit_of_work = prepare_pending_approval(
+        application
+    )
+
+    resolved = getattr(approval, decision)(
+        PrincipalId("principal-approver"),
+        RECOVERED_AT,
+    )
+
+    event = service.resolve_tool_approval(
+        reservation.execution_id,
+        reservation.attempt_id,
+        resolved,
+        EventId("event-approval-resolved"),
+    )
+
+    assert event.event_type == ExecutionEventType.HUMAN_APPROVAL_RESOLVED
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
+        resolved
+    )
+    assert service._tool_invocation_reservations.get(reservation.id).status == (
+        ToolInvocationStatus.RESERVED
+    )
+    assert events.list_by_execution(reservation.execution_id)[-1] == event
+    assert event.correlation_id == reservation.correlation_id
+    assert unit_of_work.commits == 5
+
+
+def test_rolls_back_approval_resolution_when_event_persistence_fails(
+    application,
+) -> None:
+    service, reservation, approval, events, unit_of_work = prepare_pending_approval(
+        application
+    )
+    original_events = events.list_by_execution(reservation.execution_id)
+    original_save = events.save
+
+    def fail_on_resolution(event) -> None:
+        if event.event_type == ExecutionEventType.HUMAN_APPROVAL_RESOLVED:
+            raise RuntimeError("Simulated event persistence failure.")
+        original_save(event)
+
+    events.save = fail_on_resolution
+
+    resolved = approval.approve(
+        PrincipalId("principal-approver"),
+        RECOVERED_AT,
+    )
+
+    with pytest.raises(RuntimeError, match="event persistence failure"):
+        service.resolve_tool_approval(
+            reservation.execution_id,
+            reservation.attempt_id,
+            resolved,
+            EventId("event-approval-resolved"),
+        )
+
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
+        approval
+    )
+    assert service._tool_invocation_reservations.get(reservation.id).status == (
+        ToolInvocationStatus.RESERVED
+    )
+    assert events.list_by_execution(reservation.execution_id) == original_events
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_approval_resolution_with_mismatched_scope(application) -> None:
+    service, reservation, approval, events, unit_of_work = prepare_pending_approval(
+        application
+    )
+    resolved = approval.approve(
+        PrincipalId("principal-approver"),
+        RECOVERED_AT,
+    )
+    mismatched = resolved.model_copy(
+        update={"execution_id": ExecutionId("execution-other")}
+    )
+    original_events = events.list_by_execution(reservation.execution_id)
+
+    with pytest.raises(ValueError, match="scope"):
+        service.resolve_tool_approval(
+            reservation.execution_id,
+            reservation.attempt_id,
+            mismatched,
+            EventId("event-approval-resolved"),
+        )
+
+    assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
+        approval
+    )
+    assert events.list_by_execution(reservation.execution_id) == original_events
+    assert unit_of_work.rollbacks == 1
+
+
+def test_rejects_already_resolved_approval(application) -> None:
+    service, reservation, approval, events, unit_of_work = prepare_pending_approval(
+        application
+    )
+    resolved = approval.approve(
+        PrincipalId("principal-approver"),
+        RECOVERED_AT,
+    )
+
+    service.resolve_tool_approval(
+        reservation.execution_id,
+        reservation.attempt_id,
+        resolved,
+        EventId("event-approval-resolved"),
+    )
+    original_events = events.list_by_execution(reservation.execution_id)
+
+    with pytest.raises(ValueError, match="already resolved"):
+        service.resolve_tool_approval(
+            reservation.execution_id,
+            reservation.attempt_id,
+            resolved,
+            EventId("event-approval-resolved-again"),
+        )
+
+    assert events.list_by_execution(reservation.execution_id) == original_events
+    assert unit_of_work.rollbacks == 1
 
 
 def add_unresolved_reservation(service):

@@ -114,7 +114,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "6f07a29f3abd"
+        assert revision == "6e5003395c27"
     finally:
         engine.dispose()
 
