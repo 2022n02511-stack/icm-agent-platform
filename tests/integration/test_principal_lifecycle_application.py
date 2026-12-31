@@ -62,6 +62,7 @@ def repositories(database):
                 database.connection_provider
             )
         ),
+        "workspaces": SQLiteWorkspaceRepository(database.connection_provider),
     }
 
 
@@ -70,6 +71,7 @@ def service(database, repositories):
     return PrincipalLifecycleApplicationService(
         identity_repository=repositories["identities"],
         membership_repository=repositories["memberships"],
+        workspace_repository=repositories["workspaces"],
         unit_of_work=SQLiteUnitOfWork(database),
     )
 
@@ -162,7 +164,10 @@ def test_rejects_disabling_last_active_owner(
     )
     seed(database, repositories, (owner,), (workspace,), (membership,))
 
-    with pytest.raises(ValueError, match="without an active OWNER"):
+    with pytest.raises(
+        ValueError,
+        match="Founding OWNER must leave the workspace before being disabled",
+    ):
         service.disable(OWNER_ID)
 
     with SQLiteUnitOfWork(database)():
@@ -178,7 +183,7 @@ def test_allows_disabling_owner_when_another_active_owner_exists(
 ):
     owner = make_principal(OWNER_ID)
     second_owner = make_principal(SECOND_OWNER_ID)
-    workspace = make_workspace(WORKSPACE_ID, OWNER_ID)
+    workspace = make_workspace(WORKSPACE_ID, SECOND_OWNER_ID)
     memberships = (
         make_membership(
             "owner-membership",
@@ -206,6 +211,48 @@ def test_allows_disabling_owner_when_another_active_owner_exists(
     assert disabled.status is PrincipalStatus.DISABLED
 
 
+def test_rejects_disabling_founding_owner_while_membership_is_active(
+    database,
+    repositories,
+    service,
+):
+    founder = make_principal(OWNER_ID)
+    second_owner = make_principal(SECOND_OWNER_ID)
+    workspace = make_workspace(WORKSPACE_ID, OWNER_ID)
+    memberships = (
+        make_membership(
+            "owner-membership",
+            WORKSPACE_ID,
+            OWNER_ID,
+            HumanWorkspaceRole.OWNER,
+        ),
+        make_membership(
+            "second-owner-membership",
+            WORKSPACE_ID,
+            SECOND_OWNER_ID,
+            HumanWorkspaceRole.OWNER,
+        ),
+    )
+    seed(
+        database,
+        repositories,
+        (founder, second_owner),
+        (workspace,),
+        memberships,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Founding OWNER must leave the workspace before being disabled",
+    ):
+        service.disable(OWNER_ID)
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["identities"].get_principal(OWNER_ID)
+
+    assert restored == founder
+
+
 def test_checks_every_workspace_before_disabling_owner(
     database,
     repositories,
@@ -213,8 +260,8 @@ def test_checks_every_workspace_before_disabling_owner(
 ):
     owner = make_principal(OWNER_ID)
     second_owner = make_principal(SECOND_OWNER_ID)
-    first_workspace = make_workspace(WORKSPACE_ID, OWNER_ID)
-    second_workspace = make_workspace(SECOND_WORKSPACE_ID, OWNER_ID)
+    first_workspace = make_workspace(WORKSPACE_ID, SECOND_OWNER_ID)
+    second_workspace = make_workspace(SECOND_WORKSPACE_ID, SECOND_OWNER_ID)
     memberships = (
         make_membership(
             "owner-first",
@@ -292,7 +339,10 @@ def test_archived_workspace_still_requires_an_active_owner(
     )
     seed(database, repositories, (owner,), (workspace,), (membership,))
 
-    with pytest.raises(ValueError, match="without an active OWNER"):
+    with pytest.raises(
+        ValueError,
+        match="Founding OWNER must leave the workspace before being disabled",
+    ):
         service.disable(OWNER_ID)
 
 

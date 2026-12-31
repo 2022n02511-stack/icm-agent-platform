@@ -171,7 +171,7 @@ class HumanWorkspaceMembershipApplicationService:
     ) -> HumanWorkspaceMembership:
         """Add a human member or reactivate an existing membership."""
         with self._unit_of_work(write=True):
-            self._require_active_workspace(workspace_id)
+            workspace = self._require_active_workspace(workspace_id)
             actor = self._require_active_membership(
                 workspace_id,
                 actor_principal_id,
@@ -195,6 +195,16 @@ class HumanWorkspaceMembershipApplicationService:
             if existing is not None:
                 if existing.status is HumanWorkspaceMembershipStatus.ACTIVE:
                     raise ValueError("Principal is already an active workspace member.")
+
+                if target_principal_id == workspace.founding_owner_principal_id:
+                    if role is not HumanWorkspaceRole.OWNER:
+                        raise PermissionError(
+                            "The founding OWNER must be reactivated as OWNER."
+                        )
+                    if actor.role is not HumanWorkspaceRole.OWNER:
+                        raise PermissionError(
+                            "Only an OWNER can reactivate the founding OWNER."
+                        )
 
                 updated = existing.model_copy(
                     update={

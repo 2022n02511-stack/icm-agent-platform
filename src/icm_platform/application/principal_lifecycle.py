@@ -13,7 +13,14 @@ from icm_platform.domain.workspaces import (
     HumanWorkspaceMembership,
     HumanWorkspaceMembershipStatus,
     HumanWorkspaceRole,
+    Workspace,
 )
+
+
+class WorkspaceRepository(Protocol):
+    """Persistence interface for workspaces."""
+
+    def get_workspace(self, workspace_id: WorkspaceId) -> Workspace | None: ...
 
 
 class IdentityRepository(Protocol):
@@ -56,10 +63,12 @@ class PrincipalLifecycleApplicationService:
         *,
         identity_repository: IdentityRepository,
         membership_repository: MembershipRepository,
+        workspace_repository: WorkspaceRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._identities = identity_repository
         self._memberships = membership_repository
+        self._workspaces = workspace_repository
         self._unit_of_work = unit_of_work
 
     def _has_another_active_owner(
@@ -86,10 +95,9 @@ class PrincipalLifecycleApplicationService:
         return False
 
     def disable(self, principal_id: PrincipalId) -> Principal:
-        """Disable a principal without leaving a workspace ownerless."""
+        """Disable a principal without leaving a workspace without an active OWNER."""
         with self._unit_of_work(write=True):
             principal = self._identities.get_principal(principal_id)
-
             if principal is None:
                 raise ValueError("Principal does not exist.")
 
@@ -106,13 +114,23 @@ class PrincipalLifecycleApplicationService:
                     ):
                         continue
 
+                    workspace = self._workspaces.get_workspace(membership.workspace_id)
+                    if (
+                        workspace is not None
+                        and workspace.founding_owner_principal_id == principal_id
+                    ):
+                        raise ValueError(
+                            "Founding OWNER must leave the workspace before "
+                            "being disabled."
+                        )
+
                     if not self._has_another_active_owner(
                         membership.workspace_id,
                         principal_id,
                     ):
                         raise ValueError(
-                            "Cannot disable principal: doing so would leave "
-                            "a workspace without an active OWNER."
+                            "Cannot disable principal without an active OWNER "
+                            "in every workspace."
                         )
 
             disabled = principal.model_copy(update={"status": PrincipalStatus.DISABLED})

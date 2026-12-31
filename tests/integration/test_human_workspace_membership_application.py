@@ -261,6 +261,56 @@ def test_owner_can_reactivate_revoked_membership(
     assert reactivated.status is HumanWorkspaceMembershipStatus.ACTIVE
 
 
+def test_owner_cannot_reactivate_founding_owner_with_lower_role(
+    database,
+    service,
+    repositories,
+    persisted_workspace,
+):
+    target = Principal(
+        id=TARGET_ID,
+        type=PrincipalType.HUMAN,
+        status=PrincipalStatus.ACTIVE,
+        created_at=CREATED_AT,
+    )
+    target_membership = HumanWorkspaceMembership(
+        id=TARGET_MEMBERSHIP_ID,
+        workspace_id=WORKSPACE_ID,
+        principal_id=TARGET_ID,
+        role=HumanWorkspaceRole.OWNER,
+        status=HumanWorkspaceMembershipStatus.ACTIVE,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    with SQLiteUnitOfWork(database)(write=True):
+        repositories["identities"].save_principal(target)
+        repositories["memberships"].create(target_membership)
+
+        founding_membership = repositories["memberships"].get_for_principal(
+            WORKSPACE_ID,
+            OWNER_ID,
+        )
+        assert founding_membership is not None
+
+        repositories["memberships"].update(
+            founding_membership.model_copy(
+                update={"status": HumanWorkspaceMembershipStatus.REVOKED}
+            )
+        )
+
+    with pytest.raises(
+        PermissionError,
+        match="founding OWNER must be reactivated as OWNER",
+    ):
+        service.add_member(
+            WORKSPACE_ID,
+            TARGET_ID,
+            OWNER_ID,
+            HumanWorkspaceRole.EDITOR,
+        )
+
+
 @pytest.mark.parametrize(
     ("principal_type", "principal_status", "message"),
     [
