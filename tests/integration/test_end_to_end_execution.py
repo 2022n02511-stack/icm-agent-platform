@@ -374,6 +374,7 @@ def test_executes_and_persists_complete_langgraph_execution(
         workspace_repository.save_workspace(
             Workspace(
                 id=workspace_id,
+                founding_owner_principal_id=INITIATED_BY,
                 created_at=CREATED_AT,
             )
         )

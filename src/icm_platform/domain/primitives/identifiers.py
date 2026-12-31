@@ -19,6 +19,7 @@ TaskRevisionId = NewType("TaskRevisionId", str)
 
 WorkspaceId = NewType("WorkspaceId", str)
 WorkspaceSnapshotId = NewType("WorkspaceSnapshotId", str)
+HumanWorkspaceMembershipId = NewType("HumanWorkspaceMembershipId", str)
 
 ExecutionId = NewType("ExecutionId", str)
 ExecutionAttemptId = NewType("ExecutionAttemptId", str)

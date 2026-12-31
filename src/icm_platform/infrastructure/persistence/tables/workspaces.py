@@ -16,6 +16,16 @@ workspaces = Table(
     "workspaces",
     metadata,
     Column("id", String(255), primary_key=True),
+    Column(
+        "founding_owner_principal_id",
+        String(255),
+        ForeignKey(
+            "principals.id",
+            name="fk_workspace_founding_owner_principal",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    ),
     Column("created_at", String(40), nullable=False),
     Column("status", String(32), nullable=False),
 )
@@ -54,4 +64,31 @@ workspace_snapshot_files = Table(
     Column("content_digest", String(64), nullable=False),
     Column("size_bytes", Integer, nullable=False),
     Column("storage_ref", Text, nullable=False),
+)
+
+human_workspace_memberships = Table(
+    "human_workspace_memberships",
+    metadata,
+    Column("id", String(255), primary_key=True),
+    Column(
+        "workspace_id",
+        String(255),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column(
+        "principal_id",
+        String(255),
+        ForeignKey("principals.id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column("role", String(32), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    UniqueConstraint(
+        "workspace_id",
+        "principal_id",
+        name="uq_human_workspace_membership",
+    ),
 )

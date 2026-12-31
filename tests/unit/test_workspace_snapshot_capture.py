@@ -12,6 +12,7 @@ from icm_platform.application.workspace_snapshot_capture import (
     WorkspaceSnapshotCaptureApplicationService,
 )
 from icm_platform.domain.primitives import (
+    PrincipalId,
     WorkspaceId,
     WorkspaceSnapshotId,
 )
@@ -168,7 +169,11 @@ def capture_dependencies(workspace_root: Path):
     }
 
     repository = FakeWorkspaceRepository(
-        Workspace(id=WORKSPACE_ID, created_at=CREATED_AT)
+        Workspace(
+            id=WORKSPACE_ID,
+            founding_owner_principal_id=PrincipalId("principal-1"),
+            created_at=CREATED_AT,
+        )
     )
     discovery = FakeDiscovery(files)
     reader = FakeFileReader(contents)

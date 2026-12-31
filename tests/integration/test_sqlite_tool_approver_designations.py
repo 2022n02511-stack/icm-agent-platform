@@ -43,13 +43,6 @@ def persisted_parents(database):
     """Persist the workspace and principals referenced by designations."""
     with database.engine.begin() as connection:
         connection.execute(
-            workspaces.insert().values(
-                id=str(WORKSPACE_ID),
-                created_at=DESIGNATED_AT.isoformat(),
-                status="active",
-            )
-        )
-        connection.execute(
             principals.insert(),
             [
                 {
@@ -64,6 +57,14 @@ def persisted_parents(database):
                     REVOKER_ID,
                 )
             ],
+        )
+        connection.execute(
+            workspaces.insert().values(
+                id=str(WORKSPACE_ID),
+                founding_owner_principal_id=str(PRINCIPAL_ID),
+                created_at=DESIGNATED_AT.isoformat(),
+                status="active",
+            )
         )
 
 

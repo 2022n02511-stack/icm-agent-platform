@@ -1,6 +1,9 @@
 """Workspace domain models."""
 
 from icm_platform.domain.workspaces.models import (
+    HumanWorkspaceMembership,
+    HumanWorkspaceMembershipStatus,
+    HumanWorkspaceRole,
     Workspace,
     WorkspaceMembership,
     WorkspaceRole,
@@ -10,6 +13,9 @@ from icm_platform.domain.workspaces.models import (
 )
 
 __all__ = [
+    "HumanWorkspaceMembership",
+    "HumanWorkspaceMembershipStatus",
+    "HumanWorkspaceRole",
     "Workspace",
     "WorkspaceMembership",
     "WorkspaceRole",

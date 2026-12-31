@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from icm_platform.domain.primitives import WorkspaceId, WorkspaceSnapshotId
+from icm_platform.domain.identities import (
+    Principal,
+    PrincipalStatus,
+    PrincipalType,
+)
+from icm_platform.domain.primitives import PrincipalId, WorkspaceId, WorkspaceSnapshotId
 from icm_platform.domain.workspaces import (
     Workspace,
     WorkspaceSnapshot,
@@ -14,12 +19,36 @@ from icm_platform.domain.workspaces import (
 )
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
+from icm_platform.infrastructure.persistence.repositories.identities import (
+    SQLiteIdentityRepository,
+)
 from icm_platform.infrastructure.persistence.repositories.workspaces import (
     SQLiteWorkspaceRepository,
 )
 from icm_platform.infrastructure.persistence.unit_of_work import SQLiteUnitOfWork
 
 CREATED_AT = datetime(2026, 12, 24, tzinfo=UTC)
+
+
+@pytest.fixture
+def identity_repository(database):
+    return SQLiteIdentityRepository(database.connection_provider)
+
+
+@pytest.fixture
+def principal():
+    return Principal(
+        id=PrincipalId("principal-1"),
+        type=PrincipalType.HUMAN,
+        status=PrincipalStatus.ACTIVE,
+        created_at=CREATED_AT,
+    )
+
+
+@pytest.fixture(autouse=True)
+def seed_founding_owner(database, identity_repository, principal):
+    with SQLiteUnitOfWork(database)():
+        identity_repository.save_principal(principal)
 
 
 @pytest.fixture
@@ -39,6 +68,7 @@ def repository(database):
 def workspace():
     return Workspace(
         id=WorkspaceId("workspace-1"),
+        founding_owner_principal_id=PrincipalId("principal-1"),
         created_at=CREATED_AT,
     )
 
@@ -219,6 +249,7 @@ def test_repository_requires_active_transaction(database, repository):
         repository.save_workspace(
             Workspace(
                 id=WorkspaceId("workspace-1"),
+                founding_owner_principal_id=PrincipalId("principal-1"),
                 created_at=CREATED_AT,
             )
         )

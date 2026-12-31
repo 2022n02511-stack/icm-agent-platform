@@ -17,6 +17,7 @@ class ToolInvocationStatus(StrEnum):
     RESERVED = "reserved"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    NOT_EXECUTED = "not_executed"
 
 
 class ToolInvocationReservation(BaseModel):

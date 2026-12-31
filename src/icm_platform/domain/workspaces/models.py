@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from icm_platform.domain.primitives import (
     AgentId,
+    HumanWorkspaceMembershipId,
+    PrincipalId,
     Timestamp,
     ValidatedIdentifier,
     WorkspaceId,
@@ -30,12 +32,52 @@ class WorkspaceRole(StrEnum):
     VIEWER = "viewer"
 
 
+class HumanWorkspaceRole(StrEnum):
+    """Permission level granted to a human in a workspace."""
+
+    OWNER = "owner"
+    ADMIN = "admin"
+    EDITOR = "editor"
+    VIEWER = "viewer"
+
+
+class HumanWorkspaceMembershipStatus(StrEnum):
+    """Lifecycle status of a human workspace membership."""
+
+    ACTIVE = "active"
+    REVOKED = "revoked"
+
+
+class HumanWorkspaceMembership(BaseModel):
+    """A human principal's membership and permission level in a workspace."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: HumanWorkspaceMembershipId
+    workspace_id: ValidatedIdentifier[WorkspaceId]
+    principal_id: ValidatedIdentifier[PrincipalId]
+    role: HumanWorkspaceRole
+    status: HumanWorkspaceMembershipStatus = HumanWorkspaceMembershipStatus.ACTIVE
+    created_at: Timestamp
+    updated_at: Timestamp
+
+    @field_validator("id")
+    @classmethod
+    def normalize_id(cls, value: str) -> str:
+        """Reject identifiers that are empty after trimming whitespace."""
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Human membership ID must not be empty.")
+        return normalized
+
+
 class Workspace(BaseModel):
     """Stable identity of a shared workspace."""
 
     model_config = ConfigDict(frozen=True)
 
     id: ValidatedIdentifier[WorkspaceId]
+    founding_owner_principal_id: ValidatedIdentifier[PrincipalId]
     created_at: Timestamp
     status: WorkspaceStatus = WorkspaceStatus.ACTIVE
 

@@ -41,6 +41,7 @@ class SQLiteWorkspaceRepository:
     def save_workspace(self, workspace: Workspace) -> None:
         values = {
             "id": str(workspace.id),
+            "founding_owner_principal_id": str(workspace.founding_owner_principal_id),
             "created_at": workspace.created_at.isoformat(),
             "status": workspace.status.value,
         }
@@ -129,6 +130,7 @@ class SQLiteWorkspaceRepository:
         values = row._mapping
         return Workspace(
             id=values["id"],
+            founding_owner_principal_id=values["founding_owner_principal_id"],
             created_at=datetime.fromisoformat(values["created_at"]),
             status=values["status"],
         )

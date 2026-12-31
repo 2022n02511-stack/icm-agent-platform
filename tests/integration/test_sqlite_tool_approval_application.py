@@ -159,6 +159,7 @@ def pending_approval(database, repositories, lifecycle):
     """Persist a running execution, workspace, designation, and pending approval."""
     workspace = Workspace(
         id=WORKSPACE_ID,
+        founding_owner_principal_id=INITIATOR_ID,
         created_at=CREATED_AT,
     )
     workspace_snapshot = WorkspaceSnapshot(
@@ -197,10 +198,10 @@ def pending_approval(database, repositories, lifecycle):
     )
 
     with SQLiteUnitOfWork(database)(write=True):
-        repositories["workspaces"].save_workspace(workspace)
-        repositories["workspaces"].save_snapshot(workspace_snapshot)
         repositories["identities"].save_principal(initiator)
         repositories["identities"].save_principal(approver)
+        repositories["workspaces"].save_workspace(workspace)
+        repositories["workspaces"].save_snapshot(workspace_snapshot)
         repositories["tools"].save(tool)
         repositories["designations"].create(designation)
 

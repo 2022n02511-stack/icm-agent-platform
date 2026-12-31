@@ -84,6 +84,20 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
             "subject",
         ]
 
+        workspace_columns = {
+            column["name"]: column for column in inspector.get_columns("workspaces")
+        }
+        assert not workspace_columns["founding_owner_principal_id"]["nullable"]
+
+        workspace_foreign_keys = inspector.get_foreign_keys("workspaces")
+        assert any(
+            foreign_key["constrained_columns"] == ["founding_owner_principal_id"]
+            and foreign_key["referred_table"] == "principals"
+            and foreign_key["referred_columns"] == ["id"]
+            and foreign_key["options"].get("ondelete") == "RESTRICT"
+            for foreign_key in workspace_foreign_keys
+        )
+
         execution_columns = {
             column["name"]: column for column in inspector.get_columns("executions")
         }
@@ -114,7 +128,7 @@ def test_fresh_database_migrates_to_head(tmp_path: Path) -> None:
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
 
-        assert revision == "26ae890ce2ae"
+        assert revision == "059f3dc30131"
     finally:
         engine.dispose()
 

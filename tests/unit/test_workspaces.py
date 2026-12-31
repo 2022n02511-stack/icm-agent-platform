@@ -5,7 +5,11 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from icm_platform.domain.primitives import PrincipalId
 from icm_platform.domain.workspaces import (
+    HumanWorkspaceMembership,
+    HumanWorkspaceMembershipStatus,
+    HumanWorkspaceRole,
     Workspace,
     WorkspaceMembership,
     WorkspaceRole,
@@ -30,6 +34,21 @@ def make_membership(**overrides: object) -> WorkspaceMembership:
     return WorkspaceMembership.model_validate(values)
 
 
+def make_human_membership(
+    **overrides: object,
+) -> HumanWorkspaceMembership:
+    values: dict[str, object] = {
+        "id": "human-membership-1",
+        "workspace_id": "workspace-1",
+        "principal_id": "principal-1",
+        "role": HumanWorkspaceRole.EDITOR,
+        "created_at": CREATED_AT,
+        "updated_at": CREATED_AT,
+    }
+    values.update(overrides)
+    return HumanWorkspaceMembership.model_validate(values)
+
+
 def make_snapshot(**overrides: object) -> WorkspaceSnapshot:
     values: dict[str, object] = {
         "id": "snapshot-1",
@@ -46,6 +65,7 @@ def make_snapshot(**overrides: object) -> WorkspaceSnapshot:
 def test_workspace_has_stable_identity_and_default_status() -> None:
     workspace = Workspace(
         id="workspace-1",
+        founding_owner_principal_id=PrincipalId("principal-1"),
         created_at=CREATED_AT,
     )
 
@@ -56,6 +76,7 @@ def test_workspace_has_stable_identity_and_default_status() -> None:
 def test_workspace_is_frozen() -> None:
     workspace = Workspace(
         id="workspace-1",
+        founding_owner_principal_id=PrincipalId("principal-1"),
         created_at=CREATED_AT,
     )
 
@@ -298,3 +319,61 @@ def test_workspace_snapshot_manifest_is_immutable() -> None:
 
     with pytest.raises(ValidationError):
         snapshot.files = ()  # type: ignore[misc]
+
+
+def test_human_workspace_membership_preserves_identity() -> None:
+    membership = make_human_membership()
+
+    assert membership.id == "human-membership-1"
+    assert membership.workspace_id == "workspace-1"
+    assert membership.principal_id == "principal-1"
+
+
+def test_human_workspace_membership_defaults_to_active() -> None:
+    membership = make_human_membership()
+
+    assert membership.status is HumanWorkspaceMembershipStatus.ACTIVE
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [
+        (HumanWorkspaceRole.OWNER, "owner"),
+        (HumanWorkspaceRole.ADMIN, "admin"),
+        (HumanWorkspaceRole.EDITOR, "editor"),
+        (HumanWorkspaceRole.VIEWER, "viewer"),
+    ],
+)
+def test_human_workspace_membership_preserves_role(
+    role: HumanWorkspaceRole,
+    expected: str,
+) -> None:
+    membership = make_human_membership(role=role)
+
+    assert membership.role.value == expected
+
+
+def test_human_workspace_membership_preserves_revoked_status() -> None:
+    membership = make_human_membership(
+        status=HumanWorkspaceMembershipStatus.REVOKED,
+    )
+
+    assert membership.status is HumanWorkspaceMembershipStatus.REVOKED
+
+
+def test_human_workspace_membership_normalizes_id() -> None:
+    membership = make_human_membership(id="  human-membership-1  ")
+
+    assert membership.id == "human-membership-1"
+
+
+def test_human_workspace_membership_rejects_empty_id() -> None:
+    with pytest.raises(ValidationError, match="Human membership ID"):
+        make_human_membership(id="   ")
+
+
+def test_human_workspace_membership_is_frozen() -> None:
+    membership = make_human_membership()
+
+    with pytest.raises(ValidationError):
+        membership.role = HumanWorkspaceRole.VIEWER  # type: ignore[misc]

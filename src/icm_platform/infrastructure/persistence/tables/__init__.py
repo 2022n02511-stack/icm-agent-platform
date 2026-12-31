@@ -34,6 +34,7 @@ from icm_platform.infrastructure.persistence.tables.tool_invocation_snapshots im
 )
 from icm_platform.infrastructure.persistence.tables.tools import tools
 from icm_platform.infrastructure.persistence.tables.workspaces import (
+    human_workspace_memberships,
     workspace_snapshot_files,
     workspace_snapshots,
     workspaces,
@@ -50,6 +51,7 @@ __all__ = [
     "executions",
     "task_revisions",
     "tasks",
+    "human_workspace_memberships",
     "workspace_snapshot_files",
     "workspace_snapshots",
     "workspaces",
