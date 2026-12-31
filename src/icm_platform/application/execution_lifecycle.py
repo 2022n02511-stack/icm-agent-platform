@@ -766,13 +766,17 @@ class ExecutionLifecycleApplicationService:
                 {
                     **current.model_dump(),
                     "status": approval_request.status,
-                    "resolved_by_principal_id": approval_request.resolved_by_principal_id,
+                    "resolved_by_principal_id": (
+                        approval_request.resolved_by_principal_id
+                    ),
                     "resolved_at": approval_request.resolved_at,
                 }
             )
 
             if expected != approval_request:
-                raise ValueError("Approval resolution does not match the pending request.")
+                raise ValueError(
+                    "Approval resolution does not match the pending request."
+                )
 
             draft = ExecutionEventDraft(
                 id=event_id,

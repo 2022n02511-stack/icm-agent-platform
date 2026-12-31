@@ -4,6 +4,7 @@ from icm_platform.domain.tools.approvals import (
     ToolApprovalRequest,
     ToolApprovalStatus,
 )
+from icm_platform.domain.tools.approver_designations import ToolApproverDesignation
 from icm_platform.domain.tools.models import (
     ToolDefinition,
     ToolGrant,
@@ -24,6 +25,7 @@ from .reconciliation import ToolInvocationReconciliation
 __all__ = [
     "AuthorizationDecision",
     "AuthorizationOutcome",
+    "ToolApproverDesignation",
     "ToolApprovalRequest",
     "ToolApprovalStatus",
     "ToolDefinition",
