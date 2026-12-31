@@ -116,3 +116,19 @@ class SQLiteHumanWorkspaceMembershipRepository:
             created_at=datetime.fromisoformat(values["created_at"]),
             updated_at=datetime.fromisoformat(values["updated_at"]),
         )
+
+    def list_for_principal(
+        self,
+        principal_id: PrincipalId,
+    ) -> tuple[HumanWorkspaceMembership, ...]:
+        statement = (
+            select(human_workspace_memberships)
+            .where(human_workspace_memberships.c.principal_id == str(principal_id))
+            .order_by(
+                human_workspace_memberships.c.workspace_id,
+                human_workspace_memberships.c.created_at,
+                human_workspace_memberships.c.id,
+            )
+        )
+        rows = self._connection_provider.connection.execute(statement).all()
+        return tuple(self._to_domain(row) for row in rows)

@@ -12,6 +12,7 @@ from icm_platform.application.identity_resolution import (
 from icm_platform.domain.identities import (
     ExternalIdentity,
     Principal,
+    PrincipalStatus,
     PrincipalType,
 )
 from icm_platform.domain.primitives import PrincipalId
@@ -80,6 +81,58 @@ def test_rejects_duplicate_principal_id(database, repository, principal):
 
         with pytest.raises(IntegrityError):
             repository.save_principal(principal)
+
+
+def test_updates_principal_status(database, repository, principal):
+    disabled = principal.model_copy(update={"status": PrincipalStatus.DISABLED})
+
+    with SQLiteUnitOfWork(database)():
+        repository.save_principal(principal)
+        repository.update_principal(disabled)
+
+    with SQLiteUnitOfWork(database)():
+        restored = repository.get_principal(principal.id)
+
+    assert restored == disabled
+
+
+def test_update_principal_rejects_missing_principal(
+    database,
+    repository,
+    principal,
+):
+    with SQLiteUnitOfWork(database)():
+        with pytest.raises(ValueError, match="does not exist"):
+            repository.update_principal(principal)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"type": PrincipalType.SERVICE},
+        {"created_at": datetime(2026, 12, 30, tzinfo=UTC)},
+    ],
+)
+def test_update_principal_rejects_identity_changes(
+    database,
+    repository,
+    principal,
+    changes,
+):
+    changed = principal.model_copy(
+        update={"status": PrincipalStatus.DISABLED, **changes}
+    )
+
+    with SQLiteUnitOfWork(database)():
+        repository.save_principal(principal)
+
+        with pytest.raises(ValueError, match="cannot change its identity"):
+            repository.update_principal(changed)
+
+    with SQLiteUnitOfWork(database)():
+        restored = repository.get_principal(principal.id)
+
+    assert restored == principal
 
 
 def test_saves_and_retrieves_external_identity(

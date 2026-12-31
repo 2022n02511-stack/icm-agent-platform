@@ -46,6 +46,23 @@ class SQLiteIdentityRepository:
             )
         )
 
+    def update_principal(self, principal: Principal) -> None:
+        """Update principal status without changing its identity."""
+        current = self.get_principal(principal.id)
+        if current is None:
+            raise ValueError(f"Principal '{principal.id}' does not exist.")
+
+        if current.type != principal.type or current.created_at != principal.created_at:
+            raise ValueError("Principal update cannot change its identity.")
+
+        result = self._connection_provider.connection.execute(
+            principals.update()
+            .where(principals.c.id == str(principal.id))
+            .values(status=principal.status.value)
+        )
+        if result.rowcount != 1:
+            raise ValueError(f"Principal '{principal.id}' could not be updated.")
+
     def get_external_identity(
         self,
         issuer: str,
