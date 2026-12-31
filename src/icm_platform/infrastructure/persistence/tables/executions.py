@@ -32,6 +32,16 @@ executions = Table(
         ["execution_attempts.execution_id", "execution_attempts.id"],
         name="fk_execution_current_attempt",
     ),
+    Column(
+        "recovered_from_execution_id",
+        String(255),
+        ForeignKey(
+            "executions.id",
+            name="fk_execution_recovered_from_execution",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    ),
 )
 
 execution_attempts = Table(

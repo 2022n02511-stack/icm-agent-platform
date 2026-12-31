@@ -256,19 +256,24 @@ def test_recovers_execution(
         execution,
         [interrupted],
         interrupted_attempt_id=interrupted.id,
+        new_execution_id="execution-2",
         new_attempt_id="attempt-2",
         created_at=CREATED_AT + timedelta(seconds=3),
     )
 
-    assert updated_execution.id == execution.id
-    assert updated_execution.request is execution.request
-    assert updated_execution.status is ExecutionStatus.PENDING
+    assert updated_execution.id == "execution-2"
+    assert updated_execution.recovered_from_execution_id == execution.id
+    assert updated_execution.status == ExecutionStatus.PENDING
     assert updated_execution.current_attempt_id == recovered.id
 
-    assert recovered.id == "attempt-2"
-    assert recovered.attempt_number == 2
-    assert recovered.status is AttemptStatus.PENDING
-    assert recovered.recovered_from_attempt_id == interrupted.id
+    assert recovered.execution_id == updated_execution.id
+    assert recovered.attempt_number == 1
+    assert recovered.status == AttemptStatus.PENDING
+    assert recovered.recovered_from_attempt_id is None
+
+    assert execution.id == "execution-1"
+    assert execution.status == ExecutionStatus.INTERRUPTED
+    assert execution.current_attempt_id == interrupted.id
 
 
 def test_rejects_recovery_of_non_interrupted_execution(
@@ -289,6 +294,7 @@ def test_rejects_recovery_of_non_interrupted_execution(
             execution,
             [interrupted],
             interrupted_attempt_id=interrupted.id,
+            new_execution_id="execution-2",
             new_attempt_id="attempt-2",
             created_at=CREATED_AT + timedelta(seconds=3),
         )
@@ -312,6 +318,7 @@ def test_rejects_recovery_with_wrong_current_attempt(
             execution,
             [interrupted],
             interrupted_attempt_id=interrupted.id,
+            new_execution_id="execution-2",
             new_attempt_id="attempt-3",
             created_at=CREATED_AT + timedelta(seconds=3),
         )

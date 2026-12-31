@@ -153,27 +153,24 @@ class ExecutionLifecycleCoordinator:
         execution: Execution,
         attempts: Sequence[ExecutionAttempt],
         interrupted_attempt_id: ExecutionAttemptId,
+        new_execution_id: ExecutionId,
         new_attempt_id: ExecutionAttemptId,
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
+        """Create a new execution linked to an interrupted execution."""
         self.validate(execution, attempts)
 
-        self._transition_policy.validate_execution_transition(
-            execution.status,
-            ExecutionStatus.PENDING,
-        )
-
-        updated_execution, recovered_attempt = self._execution_service.recover(
+        recovered_execution, recovered_attempt = self._execution_service.recover(
             execution,
             attempts,
             interrupted_attempt_id,
+            new_execution_id,
             new_attempt_id,
             created_at,
         )
 
-        updated_attempts = [*attempts, recovered_attempt]
-        self.validate(updated_execution, updated_attempts)
-        return updated_execution, recovered_attempt
+        self.validate(recovered_execution, [recovered_attempt])
+        return recovered_execution, recovered_attempt
 
     def validate(
         self,

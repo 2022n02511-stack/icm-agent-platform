@@ -526,28 +526,36 @@ def test_recovers_interrupted_execution_and_persists_new_attempt(
         finished_at=FINISHED_AT,
     )
 
+    new_execution_id = ExecutionId("execution-recovered")
+    original_execution = service.get_execution(execution.id)
+
     updated_execution, recovered_attempt = service.recover(
         execution_id=execution.id,
         interrupted_attempt_id=ExecutionAttemptId("attempt-1"),
+        new_execution_id=new_execution_id,
         new_attempt_id=ExecutionAttemptId("attempt-2"),
         created_at=RECOVERED_AT,
     )
 
-    history = attempts.list_by_execution(execution.id)
-    event_history = events.list_by_execution(execution.id)
+    original_history = attempts.list_by_execution(execution.id)
+    original_events = events.list_by_execution(execution.id)
+    recovered_history = attempts.list_by_execution(new_execution_id)
 
-    assert executions.get(execution.id) == updated_execution
+    assert executions.get(execution.id) == original_execution
+    assert updated_execution.id == new_execution_id
+    assert updated_execution.recovered_from_execution_id == execution.id
+    assert executions.get(new_execution_id) == updated_execution
     assert updated_execution.status == ExecutionStatus.PENDING
     assert updated_execution.current_attempt_id == recovered_attempt.id
-    assert recovered_attempt.attempt_number == 2
+    assert recovered_attempt.execution_id == new_execution_id
+    assert recovered_attempt.attempt_number == 1
     assert recovered_attempt.status == AttemptStatus.PENDING
-    assert recovered_attempt.recovered_from_attempt_id == ExecutionAttemptId(
-        "attempt-1"
-    )
-    assert len(history) == 2
-    assert [event.sequence for event in event_history] == [1, 2]
-    assert event_history[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
-    assert unit_of_work.commits == 5
+    assert recovered_attempt.recovered_from_attempt_id is None
+    assert len(original_history) == 1
+    assert len(recovered_history) == 1
+    assert [event.sequence for event in original_events] == [1, 2]
+    assert original_events[-1].event_type == ExecutionEventType.ATTEMPT_INTERRUPTED
+    assert unit_of_work.commits == 6
 
 
 def test_records_runtime_activity_event(application) -> None:
@@ -779,6 +787,7 @@ def test_recovery_and_start_roll_back_atomically_when_event_save_fails(
         service.recover_and_start(
             execution.id,
             ExecutionAttemptId("attempt-1"),
+            ExecutionId("execution-recovered"),
             ExecutionAttemptId("attempt-2"),
             EventId("event-recovered-started"),
             RECOVERED_AT,
@@ -791,6 +800,7 @@ def test_recovery_and_start_roll_back_atomically_when_event_save_fails(
 
     assert persisted_execution.status == ExecutionStatus.INTERRUPTED
     assert persisted_execution.current_attempt_id == ExecutionAttemptId("attempt-1")
+    assert executions.get(ExecutionId("execution-recovered")) is None
     assert len(persisted_attempts) == 1
     assert persisted_attempts[0].status == AttemptStatus.INTERRUPTED
     assert [event.event_type for event in persisted_events] == [
@@ -1379,3 +1389,112 @@ def test_rolls_back_reservation_when_reconciliation_persistence_fails(
     )
     assert service._tool_invocation_reconciliations.items == {}
     assert unit_of_work.rollbacks == 1
+
+
+def test_recover_rejects_existing_new_execution_id(application) -> None:
+    service, executions, attempts, events, _ = application
+
+    original = service.create(
+        execution_id=ExecutionId("execution-original"),
+        initiated_by_principal_id=INITIATED_BY,
+        request=make_request(),
+        created_at=CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution_id=original.id,
+        attempt_id=ExecutionAttemptId("attempt-original"),
+        created_at=CREATED_AT,
+    )
+    service.start(
+        execution_id=original.id,
+        event_id=EventId("event-original-started"),
+        started_at=STARTED_AT,
+    )
+    service.finish(
+        execution_id=original.id,
+        status=AttemptStatus.INTERRUPTED,
+        event_id=EventId("event-original-interrupted"),
+        finished_at=FINISHED_AT,
+    )
+
+    existing = service.create(
+        execution_id=ExecutionId("execution-existing"),
+        initiated_by_principal_id=INITIATED_BY,
+        request=make_request(),
+        created_at=CREATED_AT,
+    )
+
+    original_attempts = attempts.list_by_execution(original.id)
+    original_events = events.list_by_execution(original.id)
+
+    with pytest.raises(ValueError, match="already exists"):
+        service.recover(
+            execution_id=original.id,
+            interrupted_attempt_id=ExecutionAttemptId("attempt-original"),
+            new_execution_id=existing.id,
+            new_attempt_id=ExecutionAttemptId("attempt-recovered"),
+            created_at=RECOVERED_AT,
+        )
+
+    assert executions.get(existing.id) == existing
+    assert executions.get(original.id).status == ExecutionStatus.INTERRUPTED
+    assert attempts.list_by_execution(original.id) == original_attempts
+    assert events.list_by_execution(original.id) == original_events
+    assert attempts.list_by_execution(existing.id) == []
+
+
+def test_recover_and_start_rejects_existing_new_execution_id(
+    application,
+) -> None:
+    service, executions, attempts, events, _ = application
+
+    original = service.create(
+        execution_id=ExecutionId("execution-original"),
+        initiated_by_principal_id=INITIATED_BY,
+        request=make_request(),
+        created_at=CREATED_AT,
+    )
+    service.attach_initial_attempt(
+        execution_id=original.id,
+        attempt_id=ExecutionAttemptId("attempt-original"),
+        created_at=CREATED_AT,
+    )
+    service.start(
+        execution_id=original.id,
+        event_id=EventId("event-original-started"),
+        started_at=STARTED_AT,
+    )
+    service.finish(
+        execution_id=original.id,
+        status=AttemptStatus.INTERRUPTED,
+        event_id=EventId("event-original-interrupted"),
+        finished_at=FINISHED_AT,
+    )
+
+    existing = service.create(
+        execution_id=ExecutionId("execution-existing"),
+        initiated_by_principal_id=INITIATED_BY,
+        request=make_request(),
+        created_at=CREATED_AT,
+    )
+
+    original_attempts = attempts.list_by_execution(original.id)
+    original_events = events.list_by_execution(original.id)
+
+    with pytest.raises(ValueError, match="already exists"):
+        service.recover_and_start(
+            execution_id=original.id,
+            interrupted_attempt_id=ExecutionAttemptId("attempt-original"),
+            new_execution_id=existing.id,
+            new_attempt_id=ExecutionAttemptId("attempt-recovered"),
+            started_event_id=EventId("event-recovered-started"),
+            created_at=RECOVERED_AT,
+            started_at=RECOVERED_AT,
+        )
+
+    assert executions.get(existing.id) == existing
+    assert executions.get(original.id).status == ExecutionStatus.INTERRUPTED
+    assert attempts.list_by_execution(original.id) == original_attempts
+    assert events.list_by_execution(original.id) == original_events
+    assert attempts.list_by_execution(existing.id) == []
+    assert events.list_by_execution(existing.id) == []

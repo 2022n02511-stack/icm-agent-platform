@@ -43,13 +43,15 @@ class ExecutionService:
         initiated_by_principal_id: ValidatedIdentifier[PrincipalId],
         request: ExecutionRequest,
         created_at: Timestamp,
+        recovered_from_execution_id: ExecutionId | None = None,
     ) -> Execution:
-        """Create a new pending execution."""
+        """Create a new pending execution, optionally linked to its predecessor."""
         return Execution(
             id=execution_id,
             initiated_by_principal_id=initiated_by_principal_id,
             request=request,
             created_at=created_at,
+            recovered_from_execution_id=recovered_from_execution_id,
         )
 
     def attach_initial_attempt(
@@ -86,6 +88,7 @@ class ExecutionService:
             created_at=execution.created_at,
             status=execution.status,
             current_attempt_id=attempt.id,
+            recovered_from_execution_id=execution.recovered_from_execution_id,
         )
 
     def start(
@@ -147,10 +150,11 @@ class ExecutionService:
         execution: Execution,
         attempts: Sequence[ExecutionAttempt],
         interrupted_attempt_id: ExecutionAttemptId,
+        new_execution_id: ExecutionId,
         new_attempt_id: ExecutionAttemptId,
         created_at: Timestamp,
     ) -> tuple[Execution, ExecutionAttempt]:
-        """Recover an interrupted execution using a new attempt."""
+        """Create a new execution linked to an interrupted execution."""
         if execution.status != ExecutionStatus.INTERRUPTED:
             raise ValueError("Only an INTERRUPTED execution can be recovered.")
 
@@ -168,20 +172,41 @@ class ExecutionService:
         if interrupted.execution_id != execution.id:
             raise ValueError("Attempt belongs to a different execution.")
 
-        recovered_attempt = self._attempt_service.recover(
-            attempts,
-            interrupted_attempt_id=interrupted_attempt_id,
-            new_attempt_id=new_attempt_id,
+        if interrupted.status != AttemptStatus.INTERRUPTED:
+            raise ValueError("Only an INTERRUPTED attempt can be recovered.")
+
+        if interrupted.finished_at is None:
+            raise ValueError("Interrupted attempt must have a finish timestamp.")
+
+        if created_at < interrupted.finished_at:
+            raise ValueError(
+                "Recovery execution cannot be created before the previous "
+                "attempt finishes."
+            )
+
+        if new_execution_id == execution.id:
+            raise ValueError("Recovery must use a new execution ID.")
+
+        recovered_execution = self.create(
+            execution_id=new_execution_id,
+            initiated_by_principal_id=execution.initiated_by_principal_id,
+            request=execution.request,
+            created_at=created_at,
+            recovered_from_execution_id=execution.id,
+        )
+
+        recovered_attempt = self._attempt_service.create_initial(
+            execution_id=new_execution_id,
+            attempt_id=new_attempt_id,
             created_at=created_at,
         )
 
-        updated_execution = self._copy_execution(
-            execution,
-            status=ExecutionStatus.PENDING,
-            current_attempt_id=recovered_attempt.id,
+        recovered_execution = self.attach_initial_attempt(
+            recovered_execution,
+            recovered_attempt,
         )
 
-        return updated_execution, recovered_attempt
+        return recovered_execution, recovered_attempt
 
     @staticmethod
     def _validate_current_attempt(
@@ -213,4 +238,5 @@ class ExecutionService:
                 if current_attempt_id is not None
                 else execution.current_attempt_id
             ),
+            recovered_from_execution_id=execution.recovered_from_execution_id,
         )

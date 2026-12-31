@@ -78,6 +78,11 @@ class SQLiteExecutionRepository:
                 if execution.current_attempt_id is not None
                 else None
             ),
+            "recovered_from_execution_id": (
+                str(execution.recovered_from_execution_id)
+                if execution.recovered_from_execution_id is not None
+                else None
+            ),
         }
 
         existing = connection.execute(
@@ -105,4 +110,5 @@ class SQLiteExecutionRepository:
             created_at=datetime.fromisoformat(values["created_at"]),
             status=values["status"],
             current_attempt_id=values["current_attempt_id"],
+            recovered_from_execution_id=values["recovered_from_execution_id"],
         )

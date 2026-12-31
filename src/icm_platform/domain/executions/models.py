@@ -143,7 +143,10 @@ class ExecutionRequest(BaseModel):
 
 
 class Execution(BaseModel):
-    """Stable identity of an execution across multiple attempts."""
+    """One immutable execution request with its own attempt history.
+
+    Recovery creates a new execution linked to the interrupted execution.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -153,6 +156,7 @@ class Execution(BaseModel):
     created_at: Timestamp
     status: ExecutionStatus = ExecutionStatus.PENDING
     current_attempt_id: ValidatedIdentifier[ExecutionAttemptId] | None = None
+    recovered_from_execution_id: ValidatedIdentifier[ExecutionId] | None = None
 
 
 class ExecutionAttempt(BaseModel):

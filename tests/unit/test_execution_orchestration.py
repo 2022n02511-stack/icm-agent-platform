@@ -226,6 +226,7 @@ class FakeLifecycle:
         self,
         execution_id,
         interrupted_attempt_id,
+        new_execution_id,
         new_attempt_id,
         created_at,
     ):
@@ -235,6 +236,7 @@ class FakeLifecycle:
         self,
         execution_id,
         interrupted_attempt_id,
+        new_execution_id,
         new_attempt_id,
         started_event_id,
         created_at,
@@ -247,18 +249,19 @@ class FakeLifecycle:
 
         self.execution = self.execution.model_copy(
             update={
+                "id": new_execution_id,
                 "status": ExecutionStatus.RUNNING,
                 "current_attempt_id": new_attempt_id,
+                "recovered_from_execution_id": execution_id,
             }
         )
         self.attempt = ExecutionAttempt(
             id=new_attempt_id,
-            execution_id=execution_id,
-            attempt_number=2,
+            execution_id=new_execution_id,
+            attempt_number=1,
             status=AttemptStatus.RUNNING,
             created_at=created_at,
             started_at=started_at,
-            recovered_from_attempt_id=interrupted_attempt_id,
         )
         return self.execution, self.attempt
 
@@ -534,6 +537,9 @@ def test_recovers_interrupted_execution_with_new_attempt_and_workspace(
         }
     )
 
+    new_execution_id = ExecutionId("execution-2")
+    service._execution_id_factory = lambda: new_execution_id
+
     new_attempt_id = ExecutionAttemptId("attempt-2")
     service._attempt_id_factory = lambda: new_attempt_id
 
@@ -545,8 +551,8 @@ def test_recovers_interrupted_execution_with_new_attempt_and_workspace(
 
     assert preparation.calls == 1
     assert workspace.calls == 1
-    assert workspace.destination == Path("/tmp/icm-executions/execution-1/attempt-2")
-    assert runtime.invocations[0].execution_id == EXECUTION_ID
+    assert workspace.destination == Path("/tmp/icm-executions/execution-2/attempt-2")
+    assert runtime.invocations[0].execution_id == new_execution_id
     assert lifecycle.runtime_events == [activity]
     assert lifecycle.finish_status == AttemptStatus.SUCCEEDED
     assert lifecycle.calls == [
@@ -556,9 +562,12 @@ def test_recovers_interrupted_execution_with_new_attempt_and_workspace(
         "record",
         "finish",
     ]
+    assert result.execution.id == new_execution_id
+    assert result.execution.recovered_from_execution_id == EXECUTION_ID
     assert result.attempt.id == new_attempt_id
-    assert result.attempt.attempt_number == 2
-    assert result.attempt.recovered_from_attempt_id == ATTEMPT_ID
+    assert result.attempt.execution_id == new_execution_id
+    assert result.attempt.attempt_number == 1
+    assert result.attempt.recovered_from_attempt_id is None
     assert result.attempt.status == AttemptStatus.SUCCEEDED
     assert result.execution.status == ExecutionStatus.SUCCEEDED
 
@@ -576,6 +585,9 @@ def test_recovery_preserves_original_request_and_input(application) -> None:
         }
     )
 
+    new_execution_id = ExecutionId("execution-2")
+    service._execution_id_factory = lambda: new_execution_id
+
     runtime.events = [make_event(ExecutionEventType.ATTEMPT_SUCCEEDED)]
 
     asyncio.run(service.recover(EXECUTION_ID, ATTEMPT_ID))
@@ -586,6 +598,9 @@ def test_recovery_preserves_original_request_and_input(application) -> None:
     assert invocation.resolved_context is preparation.result
     assert workspace.calls == 1
     assert lifecycle.execution.request == make_request()
+    assert invocation.execution_id == new_execution_id
+    assert lifecycle.execution.id == new_execution_id
+    assert lifecycle.execution.recovered_from_execution_id == EXECUTION_ID
 
 
 def test_initial_startup_failure_cleans_up_prepared_workspace(application) -> None:
@@ -611,6 +626,8 @@ def test_recovery_startup_failure_cleans_up_prepared_workspace(application) -> N
             "finished_at": CREATED_AT,
         }
     )
+
+    service._execution_id_factory = lambda: ExecutionId("execution-2")
     lifecycle.startup_error = RuntimeError("Recovery startup failed.")
 
     with pytest.raises(RuntimeError, match="Recovery startup failed"):

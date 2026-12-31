@@ -212,6 +212,7 @@ class ExecutionLifecycleApplicationService:
         self,
         execution_id: ExecutionId,
         interrupted_attempt_id: ExecutionAttemptId,
+        new_execution_id: ExecutionId,
         new_attempt_id: ExecutionAttemptId,
         created_at: datetime,
     ) -> None:
@@ -225,6 +226,7 @@ class ExecutionLifecycleApplicationService:
                 execution,
                 attempts,
                 interrupted_attempt_id,
+                new_execution_id,
                 new_attempt_id,
                 created_at,
             )
@@ -411,6 +413,7 @@ class ExecutionLifecycleApplicationService:
         self,
         execution_id: ExecutionId,
         interrupted_attempt_id: ExecutionAttemptId,
+        new_execution_id: ExecutionId,
         new_attempt_id: ExecutionAttemptId,
         created_at: datetime,
     ) -> tuple[Execution, ExecutionAttempt]:
@@ -429,26 +432,34 @@ class ExecutionLifecycleApplicationService:
                     "Cannot recover execution while tool invocations remain unresolved."
                 )
 
-            updated_execution, recovered_attempt = self._coordinator.recover(
+            if self._executions.get(new_execution_id) is not None:
+                raise ValueError("Recovery execution ID already exists.")
+
+            recovered_execution, recovered_attempt = self._coordinator.recover(
                 execution,
                 attempts,
                 interrupted_attempt_id,
+                new_execution_id,
                 new_attempt_id,
                 created_at,
             )
 
+            pending_execution = recovered_execution.model_copy(
+                update={"current_attempt_id": None}
+            )
+            self._executions.save(pending_execution)
             self._attempts.save(recovered_attempt)
-            self._executions.save(updated_execution)
-            updated_attempts = [*attempts, recovered_attempt]
+            self._executions.save(recovered_execution)
 
-            self._validate_event_history(execution_id, updated_attempts)
+            self._validate_event_history(new_execution_id, [recovered_attempt])
 
-            return updated_execution, recovered_attempt
+            return recovered_execution, recovered_attempt
 
     def recover_and_start(
         self,
         execution_id: ExecutionId,
         interrupted_attempt_id: ExecutionAttemptId,
+        new_execution_id: ExecutionId,
         new_attempt_id: ExecutionAttemptId,
         started_event_id: EventId,
         created_at: datetime,
@@ -470,20 +481,31 @@ class ExecutionLifecycleApplicationService:
                     "Cannot recover execution while tool invocations remain unresolved."
                 )
 
+            if self._executions.get(new_execution_id) is not None:
+                raise ValueError("Recovery execution ID already exists.")
+
             recovered_execution, recovered_attempt = self._coordinator.recover(
                 execution,
                 attempts,
                 interrupted_attempt_id,
+                new_execution_id,
                 new_attempt_id,
                 created_at,
             )
 
-            recovered_attempts = [*attempts, recovered_attempt]
-            self._validate_event_history(execution_id, recovered_attempts)
+            # Insert the new execution before its attempt to satisfy the execution FK.
+            pending_execution = recovered_execution.model_copy(
+                update={"current_attempt_id": None}
+            )
+            self._executions.save(pending_execution)
+            self._attempts.save(recovered_attempt)
+            self._executions.save(recovered_execution)
+
+            self._validate_event_history(new_execution_id, [recovered_attempt])
 
             return self._start_attempt(
                 recovered_execution,
-                recovered_attempts,
+                [recovered_attempt],
                 started_event_id,
                 started_at,
             )

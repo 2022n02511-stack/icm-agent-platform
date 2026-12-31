@@ -149,17 +149,19 @@ class ExecutionOrchestrationApplicationService:
         execution_id: ExecutionId,
         interrupted_attempt_id: ExecutionAttemptId,
     ) -> ExecutionResult:
-        """Recover an interrupted execution by starting a new attempt."""
+        """Recover an interrupted execution as a new linked execution."""
         execution = self._lifecycle.get_execution(execution_id)
         request = execution.request
 
-        attempt_id = self._attempt_id_factory()
+        new_execution_id = self._execution_id_factory()
+        new_attempt_id = self._attempt_id_factory()
         recovery_created_at = self._clock()
 
         self._lifecycle.validate_recovery(
             execution_id,
             interrupted_attempt_id,
-            attempt_id,
+            new_execution_id,
+            new_attempt_id,
             recovery_created_at,
         )
 
@@ -169,8 +171,8 @@ class ExecutionOrchestrationApplicationService:
             resolved_context,
             stage_path=request.stage_path,
             destination=self._workspace_destinations.destination_for(
-                execution_id,
-                attempt_id,
+                new_execution_id,
+                new_attempt_id,
             ),
         )
 
@@ -180,7 +182,8 @@ class ExecutionOrchestrationApplicationService:
             self._lifecycle.recover_and_start(
                 execution_id,
                 interrupted_attempt_id,
-                attempt_id,
+                new_execution_id,
+                new_attempt_id,
                 self._event_id_factory(),
                 recovery_created_at,
                 started_at,
@@ -196,7 +199,7 @@ class ExecutionOrchestrationApplicationService:
             raise
 
         invocation = RuntimeInvocation(
-            execution_id=execution_id,
+            execution_id=new_execution_id,
             resolved_context=resolved_context,
             workspace=workspace,
             input=request.input,
@@ -204,8 +207,8 @@ class ExecutionOrchestrationApplicationService:
         )
 
         return await self._run_attempt(
-            execution_id=execution_id,
-            attempt_id=attempt_id,
+            execution_id=new_execution_id,
+            attempt_id=new_attempt_id,
             invocation=invocation,
         )
 

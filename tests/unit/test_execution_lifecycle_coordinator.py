@@ -207,6 +207,7 @@ def test_recovers_interrupted_execution(
         execution,
         [interrupted_attempt],
         interrupted_attempt_id=interrupted_attempt.id,
+        new_execution_id=ExecutionId("execution-2"),
         new_attempt_id=ExecutionAttemptId("attempt-2"),
         created_at=RECOVERED_AT,
     )
@@ -214,12 +215,14 @@ def test_recovers_interrupted_execution(
     assert updated_execution.status == ExecutionStatus.PENDING
     assert updated_execution.current_attempt_id == recovered_attempt.id
     assert recovered_attempt.status == AttemptStatus.PENDING
-    assert recovered_attempt.attempt_number == 2
-    assert recovered_attempt.recovered_from_attempt_id == interrupted_attempt.id
+    assert recovered_attempt.attempt_number == 1
+    assert recovered_attempt.execution_id == updated_execution.id
+    assert updated_execution.recovered_from_execution_id == execution.id
+    assert execution.status == ExecutionStatus.INTERRUPTED
 
     coordinator.validate(
         updated_execution,
-        [interrupted_attempt, recovered_attempt],
+        [recovered_attempt],
     )
 
 
@@ -238,6 +241,7 @@ def test_rejects_recovery_of_non_interrupted_execution(
             execution,
             [attempt],
             interrupted_attempt_id=attempt.id,
+            new_execution_id=ExecutionId("execution-2"),
             new_attempt_id=ExecutionAttemptId("attempt-2"),
             created_at=RECOVERED_AT,
         )
