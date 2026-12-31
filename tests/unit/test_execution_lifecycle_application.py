@@ -66,6 +66,9 @@ class InMemoryToolApprovalRequestRepository:
     def __init__(self) -> None:
         self.items = {}
 
+    def get(self, request_id):
+        return self.items.get(request_id)
+
     def get_by_invocation(self, invocation_id):
         return next(
             (
@@ -121,16 +124,24 @@ def prepare_pending_approval(application):
     return service, reservation, approval, events, unit_of_work
 
 
-def make_request() -> ExecutionRequest:
+def make_request(
+    workspace_snapshot_id: str | None = None,
+) -> ExecutionRequest:
+    workspace_capture = (
+        WorkspaceCapture(
+            snapshot_id=workspace_snapshot_id,
+        )
+        if workspace_snapshot_id is not None
+        else WorkspaceCapture(failure_reason="Workspace snapshot unavailable.")
+    )
+
     return ExecutionRequest(
         agent_revision_id=AgentRevisionId("agent-revision-1"),
         task_revision_id=TaskRevisionId("task-revision-1"),
         runtime_id=RuntimeId("runtime-1"),
         runtime_revision_id="runtime-revision-1",
         model_config_snapshot_id=ModelConfigSnapshotId("model-config-1"),
-        workspace_capture=WorkspaceCapture(
-            failure_reason="Workspace snapshot unavailable."
-        ),
+        workspace_capture=workspace_capture,
         input={},
     )
 
@@ -1107,31 +1118,30 @@ def test_rejects_duplicate_approval_request(application) -> None:
 
 @pytest.mark.parametrize(
     "decision",
-    ["approve", "reject"],
+    [ToolApprovalStatus.APPROVED, ToolApprovalStatus.REJECTED],
 )
 def test_resolves_tool_approval_without_resolving_invocation(
-    application, decision
+    application,
+    decision: ToolApprovalStatus,
 ) -> None:
     service, reservation, approval, events, unit_of_work = prepare_pending_approval(
         application
     )
 
-    resolved = getattr(approval, decision)(
-        PrincipalId("principal-approver"),
-        RECOVERED_AT,
-    )
+    with unit_of_work(write=True):
+        event = service._resolve_tool_approval_in_transaction(
+            request_id=approval.id,
+            decision=decision,
+            resolver_principal_id=PrincipalId("principal-approver"),
+            resolved_at=RECOVERED_AT,
+            event_id=EventId("event-approval-resolved"),
+        )
 
-    event = service.resolve_tool_approval(
-        reservation.execution_id,
-        reservation.attempt_id,
-        resolved,
-        EventId("event-approval-resolved"),
-    )
+    resolved = service._tool_approval_requests.get_by_invocation(reservation.id)
 
     assert event.event_type == ExecutionEventType.HUMAN_APPROVAL_RESOLVED
-    assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
-        resolved
-    )
+    assert resolved.status == decision
+    assert resolved.resolved_by_principal_id == PrincipalId("principal-approver")
     assert service._tool_invocation_reservations.get(reservation.id).status == (
         ToolInvocationStatus.RESERVED
     )
@@ -1156,18 +1166,15 @@ def test_rolls_back_approval_resolution_when_event_persistence_fails(
 
     events.save = fail_on_resolution
 
-    resolved = approval.approve(
-        PrincipalId("principal-approver"),
-        RECOVERED_AT,
-    )
-
     with pytest.raises(RuntimeError, match="event persistence failure"):
-        service.resolve_tool_approval(
-            reservation.execution_id,
-            reservation.attempt_id,
-            resolved,
-            EventId("event-approval-resolved"),
-        )
+        with unit_of_work(write=True):
+            service._resolve_tool_approval_in_transaction(
+                request_id=approval.id,
+                decision=ToolApprovalStatus.APPROVED,
+                resolver_principal_id=PrincipalId("principal-approver"),
+                resolved_at=RECOVERED_AT,
+                event_id=EventId("event-approval-resolved"),
+            )
 
     assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
         approval
@@ -1179,30 +1186,28 @@ def test_rolls_back_approval_resolution_when_event_persistence_fails(
     assert unit_of_work.rollbacks == 1
 
 
-def test_rejects_approval_resolution_with_mismatched_scope(application) -> None:
+def test_rejects_approval_with_mismatched_persisted_invocation_scope(
+    application,
+) -> None:
     service, reservation, approval, events, unit_of_work = prepare_pending_approval(
         application
     )
-    resolved = approval.approve(
-        PrincipalId("principal-approver"),
-        RECOVERED_AT,
-    )
-    mismatched = resolved.model_copy(
+    mismatched = approval.model_copy(
         update={"execution_id": ExecutionId("execution-other")}
     )
+    service._tool_approval_requests.items[approval.id] = mismatched
     original_events = events.list_by_execution(reservation.execution_id)
 
-    with pytest.raises(ValueError, match="scope"):
-        service.resolve_tool_approval(
-            reservation.execution_id,
-            reservation.attempt_id,
-            mismatched,
-            EventId("event-approval-resolved"),
-        )
+    with pytest.raises(ValueError, match="reservation"):
+        with unit_of_work(write=True):
+            service._resolve_tool_approval_in_transaction(
+                request_id=approval.id,
+                decision=ToolApprovalStatus.APPROVED,
+                resolver_principal_id=PrincipalId("principal-approver"),
+                resolved_at=RECOVERED_AT,
+                event_id=EventId("event-approval-resolved"),
+            )
 
-    assert service._tool_approval_requests.get_by_invocation(reservation.id) == (
-        approval
-    )
     assert events.list_by_execution(reservation.execution_id) == original_events
     assert unit_of_work.rollbacks == 1
 
@@ -1211,26 +1216,27 @@ def test_rejects_already_resolved_approval(application) -> None:
     service, reservation, approval, events, unit_of_work = prepare_pending_approval(
         application
     )
-    resolved = approval.approve(
-        PrincipalId("principal-approver"),
-        RECOVERED_AT,
-    )
 
-    service.resolve_tool_approval(
-        reservation.execution_id,
-        reservation.attempt_id,
-        resolved,
-        EventId("event-approval-resolved"),
-    )
+    with unit_of_work(write=True):
+        service._resolve_tool_approval_in_transaction(
+            request_id=approval.id,
+            decision=ToolApprovalStatus.APPROVED,
+            resolver_principal_id=PrincipalId("principal-approver"),
+            resolved_at=RECOVERED_AT,
+            event_id=EventId("event-approval-resolved"),
+        )
+
     original_events = events.list_by_execution(reservation.execution_id)
 
     with pytest.raises(ValueError, match="already resolved"):
-        service.resolve_tool_approval(
-            reservation.execution_id,
-            reservation.attempt_id,
-            resolved,
-            EventId("event-approval-resolved-again"),
-        )
+        with unit_of_work(write=True):
+            service._resolve_tool_approval_in_transaction(
+                request_id=approval.id,
+                decision=ToolApprovalStatus.REJECTED,
+                resolver_principal_id=PrincipalId("principal-approver"),
+                resolved_at=RECOVERED_AT,
+                event_id=EventId("event-approval-resolved-again"),
+            )
 
     assert events.list_by_execution(reservation.execution_id) == original_events
     assert unit_of_work.rollbacks == 1

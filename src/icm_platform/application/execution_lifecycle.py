@@ -20,6 +20,7 @@ from icm_platform.domain.executions import (
     ExecutionStatus,
 )
 from icm_platform.domain.primitives import (
+    ApprovalRequestId,
     EventId,
     ExecutionAttemptId,
     ExecutionId,
@@ -65,6 +66,12 @@ class ToolInvocationSnapshotRepository(Protocol):
 
 class ToolApprovalRequestRepository(Protocol):
     """Persistence interface for tool approval requests."""
+
+    def get(
+        self,
+        request_id: ApprovalRequestId,
+    ) -> ToolApprovalRequest | None:
+        """Retrieve an approval request by its identifier."""
 
     def get_by_invocation(
         self,
@@ -693,120 +700,86 @@ class ExecutionLifecycleApplicationService:
 
             return tool_call, approval_event
 
-    def resolve_tool_approval(
+    def _resolve_tool_approval_in_transaction(
         self,
-        execution_id: ExecutionId,
-        attempt_id: ExecutionAttemptId,
-        approval_request: ToolApprovalRequest,
+        request_id: ApprovalRequestId,
+        decision: ToolApprovalStatus,
+        resolver_principal_id: PrincipalId,
+        resolved_at: datetime,
         event_id: EventId,
     ) -> ExecutionEvent:
-        """Resolve an approval request and record its platform-owned event."""
-        if approval_request.status == ToolApprovalStatus.PENDING:
-            raise ValueError("Approval request must have a terminal status.")
+        """Resolve a persisted approval inside the caller's transaction."""
+        if decision not in {
+            ToolApprovalStatus.APPROVED,
+            ToolApprovalStatus.REJECTED,
+        }:
+            raise ValueError("Human approval decision must be approved or rejected.")
 
-        if approval_request.resolved_at is None:
-            raise ValueError("Resolved approval request must have a timestamp.")
+        current = self._tool_approval_requests.get(request_id)
 
-        with self._unit_of_work(write=True):
-            reservation = self._tool_invocation_reservations.get(
-                approval_request.invocation_id
-            )
+        if current is None:
+            raise ValueError("Approval request was not found.")
 
-            if (
-                reservation is None
-                or reservation.execution_id != execution_id
-                or reservation.attempt_id != attempt_id
-                or reservation.status != ToolInvocationStatus.RESERVED
-            ):
-                raise ValueError("Approval invocation reservation is not pending.")
+        if current.status != ToolApprovalStatus.PENDING:
+            raise ValueError("Approval request is already resolved.")
 
-            execution = self._get_execution(execution_id)
-            attempts = self._attempts.list_by_execution(execution_id)
+        reservation = self._tool_invocation_reservations.get(current.invocation_id)
 
-            self._validate_event_history(execution_id, attempts)
+        if (
+            reservation is None
+            or reservation.execution_id != current.execution_id
+            or reservation.attempt_id != current.attempt_id
+            or reservation.status != ToolInvocationStatus.RESERVED
+        ):
+            raise ValueError("Approval invocation reservation is not pending.")
 
-            if execution.status != ExecutionStatus.RUNNING:
-                raise ValueError(
-                    "Cannot resolve approvals for a non-running execution."
+        execution = self._get_execution(current.execution_id)
+        attempts = self._attempts.list_by_execution(current.execution_id)
+
+        self._validate_event_history(current.execution_id, attempts)
+
+        if execution.status != ExecutionStatus.RUNNING:
+            raise ValueError("Cannot resolve approvals for a non-running execution.")
+
+        if execution.current_attempt_id != current.attempt_id:
+            raise ValueError("Approval request does not belong to the current attempt.")
+
+        attempt = next(
+            (item for item in attempts if item.id == current.attempt_id),
+            None,
+        )
+
+        if attempt is None or attempt.status != AttemptStatus.RUNNING:
+            raise ValueError("Cannot resolve approvals for a non-running attempt.")
+
+        resolved = (
+            current.approve(resolver_principal_id, resolved_at)
+            if decision == ToolApprovalStatus.APPROVED
+            else current.reject(resolver_principal_id, resolved_at)
+        )
+
+        draft = ExecutionEventDraft(
+            id=event_id,
+            execution_id=current.execution_id,
+            attempt_id=current.attempt_id,
+            correlation_id=reservation.correlation_id,
+            event_type=ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
+            timestamp=resolved_at,
+            payload=FrozenObject(
+                (
+                    ("approval_request_id", str(current.id)),
+                    ("invocation_id", str(current.invocation_id)),
+                    ("status", resolved.status.value),
+                    ("resolved_by_principal_id", str(resolver_principal_id)),
                 )
+            ),
+        )
 
-            if execution.current_attempt_id != attempt_id:
-                raise ValueError(
-                    "Approval request does not belong to the current attempt."
-                )
+        event = self._build_event(attempt, draft)
+        self._tool_approval_requests.resolve(resolved)
+        self._events.save(event)
 
-            attempt = next((item for item in attempts if item.id == attempt_id), None)
-
-            if attempt is None or attempt.status != AttemptStatus.RUNNING:
-                raise ValueError("Cannot resolve approvals for a non-running attempt.")
-
-            current = self._tool_approval_requests.get_by_invocation(
-                approval_request.invocation_id
-            )
-
-            if current is None or current.id != approval_request.id:
-                raise ValueError("Approval request was not found.")
-
-            if (
-                current.execution_id != execution_id
-                or current.attempt_id != attempt_id
-                or approval_request.execution_id != execution_id
-                or approval_request.attempt_id != attempt_id
-                or current.tool_id != approval_request.tool_id
-                or current.operation != approval_request.operation
-                or current.requested_by_principal_id
-                != approval_request.requested_by_principal_id
-            ):
-                raise ValueError("Approval request scope does not match.")
-
-            if current.status != ToolApprovalStatus.PENDING:
-                raise ValueError("Approval request is already resolved.")
-
-            expected = current.model_validate(
-                {
-                    **current.model_dump(),
-                    "status": approval_request.status,
-                    "resolved_by_principal_id": (
-                        approval_request.resolved_by_principal_id
-                    ),
-                    "resolved_at": approval_request.resolved_at,
-                }
-            )
-
-            if expected != approval_request:
-                raise ValueError(
-                    "Approval resolution does not match the pending request."
-                )
-
-            draft = ExecutionEventDraft(
-                id=event_id,
-                execution_id=execution_id,
-                attempt_id=attempt_id,
-                correlation_id=reservation.correlation_id,
-                event_type=ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
-                timestamp=approval_request.resolved_at,
-                payload=FrozenObject(
-                    (
-                        ("approval_request_id", str(approval_request.id)),
-                        ("invocation_id", str(approval_request.invocation_id)),
-                        ("status", approval_request.status.value),
-                        (
-                            "resolved_by_principal_id",
-                            (
-                                None
-                                if approval_request.resolved_by_principal_id is None
-                                else str(approval_request.resolved_by_principal_id)
-                            ),
-                        ),
-                    )
-                ),
-            )
-
-            event = self._build_event(attempt, draft)
-            self._tool_approval_requests.resolve(approval_request)
-            self._events.save(event)
-
-            return event
+        return event
 
     def resolve_tool_invocation(
         self,
