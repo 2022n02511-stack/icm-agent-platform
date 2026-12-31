@@ -196,6 +196,14 @@ class HumanWorkspaceMembershipApplicationService:
                 if existing.status is HumanWorkspaceMembershipStatus.ACTIVE:
                     raise ValueError("Principal is already an active workspace member.")
 
+                if actor.role is HumanWorkspaceRole.ADMIN and existing.role in {
+                    HumanWorkspaceRole.OWNER,
+                    HumanWorkspaceRole.ADMIN,
+                }:
+                    raise PermissionError(
+                        "ADMIN cannot reactivate revoked OWNER or ADMIN memberships."
+                    )
+
                 if target_principal_id == workspace.founding_owner_principal_id:
                     if role is not HumanWorkspaceRole.OWNER:
                         raise PermissionError(

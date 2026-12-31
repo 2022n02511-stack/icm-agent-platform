@@ -43,6 +43,9 @@ OWNER_ID = PrincipalId("owner-1")
 TARGET_ID = PrincipalId("target-1")
 OWNER_MEMBERSHIP_ID = HumanWorkspaceMembershipId("membership-owner")
 TARGET_MEMBERSHIP_ID = HumanWorkspaceMembershipId("membership-target")
+ADMIN_ID = PrincipalId("admin-1")
+ADMIN_MEMBERSHIP_ID = HumanWorkspaceMembershipId("membership-admin")
+REVOKED_ADMIN_MEMBERSHIP_ID = HumanWorkspaceMembershipId("membership-revoked-admin")
 
 
 @pytest.fixture
@@ -1162,3 +1165,99 @@ def test_cannot_promote_disabled_principal_to_owner(
             TARGET_ID,
             HumanWorkspaceRole.OWNER,
         )
+
+
+def test_admin_cannot_reactivate_revoked_admin_as_editor(
+    database,
+    service,
+    repositories,
+):
+    with SQLiteUnitOfWork(database)(write=True):
+        repositories["identities"].save_principal(
+            Principal(
+                id=OWNER_ID,
+                type=PrincipalType.HUMAN,
+                status=PrincipalStatus.ACTIVE,
+                created_at=CREATED_AT,
+            )
+        )
+        repositories["identities"].save_principal(
+            Principal(
+                id=ADMIN_ID,
+                type=PrincipalType.HUMAN,
+                status=PrincipalStatus.ACTIVE,
+                created_at=CREATED_AT,
+            )
+        )
+        repositories["identities"].save_principal(
+            Principal(
+                id=TARGET_ID,
+                type=PrincipalType.HUMAN,
+                status=PrincipalStatus.ACTIVE,
+                created_at=CREATED_AT,
+            )
+        )
+
+        repositories["workspaces"].save_workspace(
+            Workspace(
+                id=WORKSPACE_ID,
+                founding_owner_principal_id=OWNER_ID,
+                created_at=CREATED_AT,
+                status=WorkspaceStatus.ACTIVE,
+            )
+        )
+
+        repositories["memberships"].create(
+            HumanWorkspaceMembership(
+                id=OWNER_MEMBERSHIP_ID,
+                workspace_id=WORKSPACE_ID,
+                principal_id=OWNER_ID,
+                role=HumanWorkspaceRole.OWNER,
+                status=HumanWorkspaceMembershipStatus.ACTIVE,
+                created_at=CREATED_AT,
+                updated_at=CREATED_AT,
+            )
+        )
+        repositories["memberships"].create(
+            HumanWorkspaceMembership(
+                id=ADMIN_MEMBERSHIP_ID,
+                workspace_id=WORKSPACE_ID,
+                principal_id=ADMIN_ID,
+                role=HumanWorkspaceRole.ADMIN,
+                status=HumanWorkspaceMembershipStatus.ACTIVE,
+                created_at=CREATED_AT,
+                updated_at=CREATED_AT,
+            )
+        )
+        repositories["memberships"].create(
+            HumanWorkspaceMembership(
+                id=REVOKED_ADMIN_MEMBERSHIP_ID,
+                workspace_id=WORKSPACE_ID,
+                principal_id=TARGET_ID,
+                role=HumanWorkspaceRole.ADMIN,
+                status=HumanWorkspaceMembershipStatus.REVOKED,
+                created_at=CREATED_AT,
+                updated_at=CREATED_AT,
+            )
+        )
+
+    with pytest.raises(
+        PermissionError,
+        match="ADMIN cannot reactivate revoked OWNER or ADMIN memberships",
+    ):
+        service.add_member(
+            WORKSPACE_ID,
+            ADMIN_ID,
+            TARGET_ID,
+            HumanWorkspaceRole.EDITOR,
+        )
+
+    with SQLiteUnitOfWork(database)():
+        membership = repositories["memberships"].get_for_principal(
+            WORKSPACE_ID,
+            TARGET_ID,
+        )
+
+        assert membership is not None
+        assert membership.role is HumanWorkspaceRole.ADMIN
+        assert membership.status is HumanWorkspaceMembershipStatus.REVOKED

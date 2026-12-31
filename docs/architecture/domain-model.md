@@ -36,6 +36,41 @@ Multiple agents may reference the same workspace.
 
 Sharing a workspace does not imply sharing an execution environment or unrestricted write access.
 
+#### Human Workspace Membership
+
+A human workspace membership represents an individual human principal's access to a workspace.
+
+A membership has:
+- A stable identity.
+- A workspace identity.
+- A human principal identity.
+- A workspace role.
+- An ACTIVE or REVOKED status.
+- Creation and update timestamps.
+
+A principal may have at most one membership per workspace. Revoking a membership preserves its identity and history. Reactivating a membership does not create a new membership identity.
+
+Workspace roles are:
+
+| Role | Permissions |
+|---|---|
+| OWNER | Full workspace access and governance authority. |
+| ADMIN | Workspace content access and day-to-day membership administration, subject to OWNER-only restrictions. |
+| EDITOR | Read and modify workspace content. Cannot administer membership or workspace governance. |
+| VIEWER | Read-only workspace content access. Cannot modify content or administer membership. |
+
+Governance permissions are distinct from content permissions:
+
+- Only OWNERs may assign or remove OWNER and ADMIN roles.
+- ADMINs may manage EDITOR and VIEWER memberships.
+- Only OWNERs may promote another member to OWNER (ownership transfer), or archive and restore a workspace.
+- ADMIN does not automatically confer tool-approval authority.
+- Tool approver designation is a separate authorization mechanism.
+
+The founding OWNER identity is immutable and recorded on the workspace itself. The founding OWNER cannot be demoted or revoked by another member, but may voluntarily leave after another active OWNER exists.
+
+Membership roles describe human access. They do not grant agents permissions to invoke tools or bypass execution security policies.
+
 ### Task
 
 A task describes a unit of work an agent is expected to perform.
@@ -148,6 +183,10 @@ Workflow execution builds on individual executions and does not replace their id
 - One Execution may reference multiple Checkpoints.
 - One Workflow may have many WorkflowRuns.
 - One WorkflowRun coordinates multiple Executions.
+- One Workspace has many Human Workspace Memberships.
+- One Human Principal may have memberships in many Workspaces.
+- Each Workspace has one immutable founding OWNER identity.
+- Workspace membership roles govern human access and are independent of agent tool permissions.
 
 ## 4. Execution Lifecycle
 
@@ -213,6 +252,16 @@ The event vocabulary may evolve, but existing event records remain immutable.
 13. Failed, cancelled, and interrupted executions remain distinct.
 14. Platform security policy is authoritative over runtime requests.
 15. Artifacts retain provenance linking them to their producing execution.
+16. Workspace membership is unique per workspace and human principal.
+17. Revoked memberships retain their identity and history.
+18. Only active HUMAN principals may hold active workspace memberships.
+19. Every workspace has a recorded founding OWNER.
+20. The founding OWNER cannot be demoted or revoked by another member.
+21. Every workspace must retain at least one active OWNER.
+22. ADMIN permissions do not include OWNER-only governance operations.
+23. EDITOR and VIEWER roles do not grant membership-management authority.
+24. VIEWER access is read-only.
+25. Human workspace permissions are independent of agent tool authorization and approval policies.
 
 ## 7. Architectural Independence
 
