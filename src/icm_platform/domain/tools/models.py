@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -17,6 +19,7 @@ from icm_platform.domain.primitives import (
     ToolId,
     ValidatedIdentifier,
     freeze_json,
+    thaw_json,
 )
 
 
@@ -30,6 +33,7 @@ class ToolDefinition(BaseModel):
     description: str = Field(min_length=1)
     operations: tuple[str, ...]
     approval_required_operations: tuple[str, ...] = ()
+    operation_schemas: FrozenObject = Field(default_factory=lambda: FrozenObject(()))
 
     @field_validator("name", "description")
     @classmethod
@@ -74,6 +78,47 @@ class ToolDefinition(BaseModel):
             )
 
         return normalized
+
+    @field_validator("operation_schemas", mode="before")
+    @classmethod
+    def freeze_operation_schemas(cls, value: object) -> FrozenObject:
+        try:
+            schemas = freeze_json(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid operation schemas: {exc}") from exc
+
+        if not isinstance(schemas, FrozenObject):
+            raise ValueError("Operation schemas must be a JSON object.")
+
+        return schemas
+
+    @model_validator(mode="after")
+    def validate_operation_schemas(self) -> "ToolDefinition":
+        if not set(self.operation_schemas).issubset(self.operations):
+            raise ValueError(
+                "Operation schemas must reference supported tool operations."
+            )
+
+        for operation, schema in self.operation_schemas.items():
+            if not isinstance(schema, FrozenObject):
+                raise ValueError(
+                    f"Schema for operation '{operation}' must be a JSON object."
+                )
+
+            thawed_schema = thaw_json(schema)
+            if not isinstance(thawed_schema, dict):
+                raise ValueError(
+                    f"Schema for operation '{operation}' must be a JSON object."
+                )
+
+            try:
+                Draft202012Validator.check_schema(thawed_schema)
+            except SchemaError as exc:
+                raise ValueError(
+                    f"Invalid JSON Schema for operation '{operation}'."
+                ) from exc
+
+        return self
 
 
 class ToolGrant(BaseModel):

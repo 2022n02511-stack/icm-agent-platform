@@ -133,6 +133,7 @@ def make_invocation(tmp_path: Path) -> RuntimeInvocation:
             freeze_json({"task": "integration"}),
         ),
         policy=cast(ExecutionPolicy, SimpleNamespace()),
+        tool_invoker=cast(object, SimpleNamespace()),
     )
 
 

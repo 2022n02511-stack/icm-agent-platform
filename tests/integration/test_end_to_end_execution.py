@@ -19,6 +19,7 @@ from icm_platform.application.execution_workspace_preparation import (
 from icm_platform.application.runtime_execution import (
     RuntimeExecutionApplicationService,
 )
+from icm_platform.application.tool_invocation import ToolInvoker
 from icm_platform.application.workspace_context import WorkspaceContextResolver
 from icm_platform.application.workspace_materialization import (
     WorkspaceMaterializationApplicationService,
@@ -41,6 +42,7 @@ from icm_platform.domain.primitives import (
     EventId,
     ExecutionAttemptId,
     ExecutionId,
+    FrozenObject,
     ModelConfigSnapshotId,
     PrincipalId,
     ProviderId,
@@ -53,6 +55,7 @@ from icm_platform.domain.primitives import (
 )
 from icm_platform.domain.runtimes import Runtime, RuntimeRevision
 from icm_platform.domain.tasks import Task, TaskRevision
+from icm_platform.domain.tools import ToolInvocation
 from icm_platform.domain.workspaces import Workspace
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
@@ -113,6 +116,26 @@ from icm_platform.infrastructure.workspaces.materialization import (
 
 CREATED_AT = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 INITIATED_BY = PrincipalId("principal-1")
+
+
+class NoOpToolInvoker:
+    """Tool invoker for executions that do not exercise tool calls."""
+
+    def invoke(self, invocation: ToolInvocation) -> FrozenObject:
+        return FrozenObject(())
+
+
+class NoOpToolInvokerFactory:
+    """Provide a no-op invoker for the end-to-end execution test."""
+
+    def create(
+        self,
+        *,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        agent_revision: AgentRevision,
+    ) -> ToolInvoker:
+        return NoOpToolInvoker()
 
 
 class TextReader:
@@ -508,6 +531,7 @@ def test_executes_and_persists_complete_langgraph_execution(
         execution_id_factory=lambda: ExecutionId("execution-e2e"),
         attempt_id_factory=lambda: ExecutionAttemptId("attempt-e2e"),
         event_id_factory=lambda: next(event_ids),
+        tool_invoker_factory=NoOpToolInvokerFactory(),
         clock=lambda: CREATED_AT,
     )
 
@@ -591,6 +615,7 @@ def test_executes_and_persists_complete_langgraph_execution(
         event_id_factory=iter(
             EventId(f"concurrent-event-{index}") for index in range(1, 7)
         ).__next__,
+        tool_invoker_factory=NoOpToolInvokerFactory(),
         clock=lambda: CREATED_AT,
     )
 
@@ -707,6 +732,7 @@ def test_executes_and_persists_complete_langgraph_execution(
                 EventId("event-failing-terminal"),
             )
         ).__next__,
+        tool_invoker_factory=NoOpToolInvokerFactory(),
         clock=lambda: CREATED_AT,
     )
 

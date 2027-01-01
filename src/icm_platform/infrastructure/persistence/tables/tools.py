@@ -17,6 +17,12 @@ tools = Table(
         nullable=False,
         server_default=text("'[]'"),
     ),
+    Column(
+        "operation_schemas",
+        Text,
+        nullable=False,
+        server_default=text("'{}'"),
+    ),
 )
 
 

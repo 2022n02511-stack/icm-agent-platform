@@ -10,6 +10,7 @@ from icm_platform.application.execution_preparation import (
 from icm_platform.application.execution_workspace_preparation import (
     PreparedExecutionWorkspace,
 )
+from icm_platform.application.tool_invocation import ToolInvoker
 from icm_platform.domain.executions import ExecutionPolicy
 from icm_platform.domain.primitives import ExecutionId, FrozenObject
 from icm_platform.domain.runtimes import (
@@ -29,6 +30,7 @@ class RuntimeInvocation:
     workspace: PreparedExecutionWorkspace
     input: FrozenObject
     policy: ExecutionPolicy
+    tool_invoker: ToolInvoker
 
 
 class RuntimeAdapter(Protocol):

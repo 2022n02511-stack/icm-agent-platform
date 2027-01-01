@@ -92,6 +92,7 @@ def make_invocation(
             freeze_json(input_data or {"message": "hello"}),
         ),
         policy=cast(ExecutionPolicy, SimpleNamespace()),
+        tool_invoker=cast(object, SimpleNamespace()),
     )
 
 

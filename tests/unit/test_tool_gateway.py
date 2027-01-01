@@ -6,8 +6,10 @@ import pytest
 
 from icm_platform.application.tool_authorization import (
     ToolAuthorizationApplicationService,
+    ToolAuthorizationResult,
 )
 from icm_platform.application.tool_gateway import (
+    ToolArgumentValidationError,
     ToolAuthorizationError,
     ToolGatewayApplicationService,
     ToolNotExecutableError,
@@ -60,12 +62,22 @@ def make_tool() -> ToolDefinition:
         name="Filesystem",
         description="Read and write files.",
         operations=("read", "write"),
+        operation_schemas={
+            "read": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
     )
 
 
 def make_revision(grant: bool = True) -> AgentRevision:
     grants = (
-        (ToolGrant(tool_id="filesystem", allowed_operations=("read",)),)
+        (ToolGrant(tool_id="filesystem", allowed_operations=("read", "write")),)
         if grant
         else ()
     )
@@ -122,6 +134,68 @@ def test_denied_invocation_is_never_dispatched() -> None:
     assert executor.invocations == []
 
 
+def test_rejects_invalid_arguments_without_dispatch() -> None:
+    executor = FakeExecutor()
+    gateway = make_gateway(executor)
+
+    invocation = ToolInvocation(
+        execution_id="execution-1",
+        tool_id="filesystem",
+        operation="read",
+        arguments={"path": 123},
+    )
+
+    with pytest.raises(ToolArgumentValidationError):
+        gateway.invoke(make_revision(), invocation)
+
+    assert executor.invocations == []
+
+
+def test_rejects_invocation_without_operation_schema() -> None:
+    executor = FakeExecutor()
+    gateway = make_gateway(executor)
+
+    invocation = ToolInvocation(
+        execution_id="execution-1",
+        tool_id="filesystem",
+        operation="write",
+        arguments={"path": "report.txt"},
+    )
+
+    with pytest.raises(ToolArgumentValidationError):
+        gateway.invoke(make_revision(), invocation)
+
+    assert executor.invocations == []
+
+
+def test_rejects_unauthorized_operation_before_schema_validation() -> None:
+    executor = FakeExecutor()
+    gateway = make_gateway(executor)
+
+    invocation = ToolInvocation(
+        execution_id="execution-1",
+        tool_id="filesystem",
+        operation="write",
+        arguments={"unexpected": "value"},
+    )
+
+    revision = make_revision().model_copy(
+        update={
+            "tool_grants": (
+                ToolGrant(
+                    tool_id="filesystem",
+                    allowed_operations=("read",),
+                ),
+            )
+        }
+    )
+
+    with pytest.raises(ToolAuthorizationError):
+        gateway.invoke(revision, invocation)
+
+    assert executor.invocations == []
+
+
 def test_missing_executor_rejects_authorized_invocation() -> None:
     gateway = make_gateway(None)
 
@@ -145,12 +219,15 @@ def test_approval_required_invocation_is_never_dispatched() -> None:
     authorization = ToolAuthorizationApplicationService(FakeToolRepository(make_tool()))
 
     def require_approval(agent_revision, invocation):
-        return AuthorizationDecision(
-            outcome=AuthorizationOutcome.APPROVAL_REQUIRED,
-            reason="Human approval is required.",
+        return ToolAuthorizationResult(
+            tool=make_tool(),
+            decision=AuthorizationDecision(
+                outcome=AuthorizationOutcome.APPROVAL_REQUIRED,
+                reason="Human approval is required.",
+            ),
         )
 
-    authorization.authorize = require_approval  # type: ignore[method-assign]
+    authorization.evaluate = require_approval  # type: ignore[method-assign]
 
     gateway = ToolGatewayApplicationService(
         authorization,

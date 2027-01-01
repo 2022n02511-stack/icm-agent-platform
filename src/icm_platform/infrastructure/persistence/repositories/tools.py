@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Row
 
-from icm_platform.domain.primitives import ToolId
+from icm_platform.domain.primitives import ToolId, thaw_json
 from icm_platform.domain.tools import ToolDefinition
 from icm_platform.infrastructure.persistence.connection_provider import (
     SQLiteConnectionProvider,
@@ -41,6 +41,10 @@ class SQLiteToolRepository:
                 list(tool.approval_required_operations),
                 separators=(",", ":"),
             ),
+            "operation_schemas": json.dumps(
+                thaw_json(tool.operation_schemas),
+                separators=(",", ":"),
+            ),
         }
 
         self._connection_provider.connection.execute(tools.insert().values(**values))
@@ -56,4 +60,5 @@ class SQLiteToolRepository:
             approval_required_operations=tuple(
                 json.loads(values["approval_required_operations"])
             ),
+            operation_schemas=json.loads(values["operation_schemas"]),
         )

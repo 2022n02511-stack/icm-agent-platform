@@ -22,6 +22,7 @@ from icm_platform.application.runtime_execution import (
     RuntimeCleanupError,
     RuntimeExecutionApplicationService,
 )
+from icm_platform.application.tool_invocation import ToolInvokerFactory
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.executions import (
     AttemptStatus,
@@ -78,6 +79,7 @@ class ExecutionOrchestrationApplicationService:
             ExecutionAttemptId(str(uuid4()))
         ),
         event_id_factory: Callable[[], EventId] = lambda: EventId(str(uuid4())),
+        tool_invoker_factory: ToolInvokerFactory,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._execution_preparation = execution_preparation
@@ -88,6 +90,7 @@ class ExecutionOrchestrationApplicationService:
         self._execution_id_factory = execution_id_factory
         self._attempt_id_factory = attempt_id_factory
         self._event_id_factory = event_id_factory
+        self._tool_invoker_factory = tool_invoker_factory
         self._clock = clock
 
     async def execute(
@@ -130,12 +133,19 @@ class ExecutionOrchestrationApplicationService:
                 )
             raise
 
+        tool_invoker = self._tool_invoker_factory.create(
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            agent_revision=resolved_context.agent_revision,
+        )
+
         invocation = RuntimeInvocation(
             execution_id=execution_id,
             resolved_context=resolved_context,
             workspace=workspace,
             input=request.input,
             policy=request.policy,
+            tool_invoker=tool_invoker,
         )
 
         return await self._run_attempt(
@@ -198,12 +208,19 @@ class ExecutionOrchestrationApplicationService:
                 )
             raise
 
+        tool_invoker = self._tool_invoker_factory.create(
+            execution_id=new_execution_id,
+            attempt_id=new_attempt_id,
+            agent_revision=resolved_context.agent_revision,
+        )
+
         invocation = RuntimeInvocation(
             execution_id=new_execution_id,
             resolved_context=resolved_context,
             workspace=workspace,
             input=request.input,
             policy=request.policy,
+            tool_invoker=tool_invoker,
         )
 
         return await self._run_attempt(

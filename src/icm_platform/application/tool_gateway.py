@@ -2,11 +2,18 @@
 
 from typing import Protocol
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
+
 from icm_platform.application.tool_authorization import (
     ToolAuthorizationApplicationService,
 )
 from icm_platform.domain.agents import AgentRevision
-from icm_platform.domain.primitives import FrozenObject, ToolId
+from icm_platform.domain.primitives import (
+    FrozenObject,
+    ToolId,
+    thaw_json,
+)
 from icm_platform.domain.tools import (
     AuthorizationOutcome,
     ToolInvocation,
@@ -35,6 +42,16 @@ class ToolAuthorizationError(Exception):
         super().__init__("Tool invocation was not authorized.")
 
 
+class ToolArgumentValidationError(Exception):
+    """Raised when invocation arguments do not match the registered schema."""
+
+    def __init__(self, operation: str) -> None:
+        self.operation = operation
+        super().__init__(
+            f"Arguments do not match the schema for operation '{operation}'."
+        )
+
+
 class ToolNotExecutableError(Exception):
     """Raised when a registered tool has no available executor."""
 
@@ -59,10 +76,31 @@ class ToolGatewayApplicationService:
         invocation: ToolInvocation,
     ) -> FrozenObject:
         """Authorize an invocation before dispatching it."""
-        decision = self._authorization.authorize(agent_revision, invocation)
+        result = self._authorization.evaluate(agent_revision, invocation)
+        decision = result.decision
 
         if decision.outcome != AuthorizationOutcome.ALLOW:
             raise ToolAuthorizationError(decision.reason)
+
+        tool = result.tool
+        if tool is None:
+            raise ToolAuthorizationError("Tool is not registered.")
+
+        schema = tool.operation_schemas.get(invocation.operation)
+
+        if not isinstance(schema, FrozenObject):
+            raise ToolArgumentValidationError(invocation.operation)
+
+        thawed_schema = thaw_json(schema)
+        if not isinstance(thawed_schema, dict):
+            raise ToolArgumentValidationError(invocation.operation)
+
+        try:
+            Draft202012Validator(thawed_schema).validate(
+                thaw_json(invocation.arguments)
+            )
+        except ValidationError as exc:
+            raise ToolArgumentValidationError(invocation.operation) from exc
 
         executor = self._executors.get(invocation.tool_id)
 

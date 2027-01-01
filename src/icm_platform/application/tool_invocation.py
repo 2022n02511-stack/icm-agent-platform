@@ -34,6 +34,19 @@ class ToolInvoker(Protocol):
         """Authorize and execute a tool invocation."""
 
 
+class ToolInvokerFactory(Protocol):
+    """Create tool invokers scoped to individual execution attempts."""
+
+    def create(
+        self,
+        *,
+        execution_id: ExecutionId,
+        attempt_id: ExecutionAttemptId,
+        agent_revision: AgentRevision,
+    ) -> ToolInvoker:
+        """Create an invoker bound to the supplied execution context."""
+
+
 class ExecutionScopedToolInvoker:
     """Bind tool invocation to one execution, attempt, and agent revision."""
 

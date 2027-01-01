@@ -34,6 +34,16 @@ def tool():
         description="Reads files from an authorized workspace.",
         operations=("read", "list", "write"),
         approval_required_operations=("write",),
+        operation_schemas={
+            "read": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
     )
 
 
@@ -46,6 +56,8 @@ def test_saves_and_retrieves_tool(database, repository, tool):
 
     assert restored == tool
     assert restored.operations == ("read", "list", "write")
+    assert restored.operation_schemas == tool.operation_schemas
+    assert restored.operation_schemas["read"]["required"] == ("path",)
 
 
 def test_get_returns_none_for_missing_tool(database, repository):

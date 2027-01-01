@@ -26,6 +26,54 @@ def test_tool_definition_normalizes_fields() -> None:
     assert tool.operations == ("search", "fetch")
 
 
+def test_tool_definition_accepts_valid_operation_schema() -> None:
+    tool = ToolDefinition(
+        id="web-search",
+        name="Web Search",
+        description="Search the web",
+        operations=("search",),
+        operation_schemas={
+            "search": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    )
+
+    assert "search" in tool.operation_schemas
+
+
+def test_tool_definition_rejects_invalid_operation_schema() -> None:
+    with pytest.raises(ValidationError, match="Invalid JSON Schema"):
+        ToolDefinition(
+            id="web-search",
+            name="Web Search",
+            description="Search the web",
+            operations=("search",),
+            operation_schemas={
+                "search": {"type": "not-a-valid-json-schema-type"},
+            },
+        )
+
+
+def test_tool_definition_rejects_schema_for_unsupported_operation() -> None:
+    with pytest.raises(ValidationError, match="supported tool operations"):
+        ToolDefinition(
+            id="web-search",
+            name="Web Search",
+            description="Search the web",
+            operations=("search",),
+            operation_schemas={
+                "fetch": {"type": "object"},
+            },
+        )
+
+
 @pytest.mark.parametrize(
     "operations",
     [

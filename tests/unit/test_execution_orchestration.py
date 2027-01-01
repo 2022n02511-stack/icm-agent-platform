@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -73,7 +74,10 @@ def make_event(event_type: ExecutionEventType) -> RuntimeEvent:
 class FakeExecutionPreparation:
     def __init__(self) -> None:
         self.calls = 0
-        self.result = cast(ResolvedExecutionContext, object())
+        self.result = cast(
+            ResolvedExecutionContext,
+            SimpleNamespace(agent_revision=object()),
+        )
 
     def prepare(self, request: ExecutionRequest) -> ResolvedExecutionContext:
         self.calls += 1
@@ -358,6 +362,11 @@ class FakeWorkspaceDestinations:
         return Path("/tmp/icm-executions") / str(execution_id) / str(attempt_id)
 
 
+class FakeToolInvokerFactory:
+    def create(self, **kwargs: object) -> object:
+        return object()
+
+
 @pytest.fixture
 def application():
     preparation = FakeExecutionPreparation()
@@ -374,6 +383,7 @@ def application():
         execution_id_factory=lambda: EXECUTION_ID,
         attempt_id_factory=lambda: ATTEMPT_ID,
         event_id_factory=lambda: EventId("event-1"),
+        tool_invoker_factory=cast(object, FakeToolInvokerFactory()),
         clock=lambda: CREATED_AT,
     )
 
