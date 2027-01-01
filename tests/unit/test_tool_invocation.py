@@ -17,7 +17,16 @@ from icm_platform.domain.primitives import (
     thaw_json,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
+from icm_platform.application.tool_authorization import ToolAuthorizationResult
 from icm_platform.domain.tools import (
+    AuthorizationDecision,
+    AuthorizationOutcome,
+    ToolDefinition,
+)
+from icm_platform.domain.tools import (
+    AuthorizationDecision,
+    AuthorizationOutcome,
+    ToolDefinition,
     ToolInvocation,
     ToolInvocationReservation,
     ToolInvocationStatus,
@@ -32,6 +41,24 @@ class FakeGateway:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.invocations: list[ToolInvocation] = []
+
+    def evaluate(
+        self,
+        agent_revision: AgentRevision,
+        invocation: ToolInvocation,
+    ) -> ToolAuthorizationResult:
+        return ToolAuthorizationResult(
+            tool=ToolDefinition(
+                id=invocation.tool_id,
+                name="Filesystem",
+                description="Test filesystem tool.",
+                operations=(invocation.operation,),
+            ),
+            decision=AuthorizationDecision(
+                outcome=AuthorizationOutcome.ALLOW,
+                reason="Allowed by test gateway.",
+            ),
+        )
 
     def invoke(
         self,

@@ -13,12 +13,14 @@ class ExecutionStateTransitionPolicy:
         ExecutionStatus.PENDING: frozenset({ExecutionStatus.RUNNING}),
         ExecutionStatus.RUNNING: frozenset(
             {
+                ExecutionStatus.SUSPENDED,
                 ExecutionStatus.SUCCEEDED,
                 ExecutionStatus.FAILED,
                 ExecutionStatus.CANCELLED,
                 ExecutionStatus.INTERRUPTED,
             }
         ),
+        ExecutionStatus.SUSPENDED: frozenset({ExecutionStatus.RUNNING}),
         ExecutionStatus.INTERRUPTED: frozenset({ExecutionStatus.PENDING}),
         ExecutionStatus.SUCCEEDED: frozenset(),
         ExecutionStatus.FAILED: frozenset(),
@@ -29,12 +31,14 @@ class ExecutionStateTransitionPolicy:
         AttemptStatus.PENDING: frozenset({AttemptStatus.RUNNING}),
         AttemptStatus.RUNNING: frozenset(
             {
+                AttemptStatus.SUSPENDED,
                 AttemptStatus.SUCCEEDED,
                 AttemptStatus.FAILED,
                 AttemptStatus.CANCELLED,
                 AttemptStatus.INTERRUPTED,
             }
         ),
+        AttemptStatus.SUSPENDED: frozenset({AttemptStatus.RUNNING}),
         AttemptStatus.SUCCEEDED: frozenset(),
         AttemptStatus.FAILED: frozenset(),
         AttemptStatus.CANCELLED: frozenset(),

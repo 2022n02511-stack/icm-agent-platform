@@ -5,10 +5,12 @@ from datetime import UTC, datetime
 import pytest
 
 from icm_platform.application.tool_authorization import (
+    AuthorizedToolOperation,
+    RepositoryAgentToolDefinitionProvider,
     ToolAuthorizationApplicationService,
 )
 from icm_platform.domain.agents import AgentRevision
-from icm_platform.domain.primitives import ToolId
+from icm_platform.domain.primitives import FrozenObject, ToolId
 from icm_platform.domain.tools import (
     AuthorizationOutcome,
     ToolDefinition,
@@ -35,6 +37,25 @@ def make_tool() -> ToolDefinition:
         name="Filesystem",
         description="Read and write files.",
         operations=("read", "write"),
+        operation_schemas={
+            "read": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+            "write": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+                "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+        },
     )
 
 
@@ -207,3 +228,143 @@ def test_authorize_requires_approval_for_configured_operation() -> None:
 
     assert decision.outcome is AuthorizationOutcome.APPROVAL_REQUIRED
     assert decision.reason == "Human approval is required for this tool operation."
+
+def test_provider_returns_only_granted_operations() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read",)),))
+    )
+
+    assert len(operations) == 1
+    assert operations[0].tool_id == ToolId("filesystem")
+    assert operations[0].operation == "read"
+
+
+def test_provider_returns_all_granted_operations_with_schemas() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read", "write")),))
+    )
+
+    assert {item.operation for item in operations} == {"read", "write"}
+
+
+def test_provider_excludes_operations_without_schemas() -> None:
+    tool = ToolDefinition(
+        id="filesystem",
+        name="Filesystem",
+        description="Read and write files.",
+        operations=("read", "write"),
+        operation_schemas={
+            "read": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+            },
+        },
+    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(tool))
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read", "write")),))
+    )
+
+    assert [item.operation for item in operations] == ["read"]
+
+
+def test_provider_excludes_unregistered_tools() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository())
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(),))
+    )
+
+    assert operations == ()
+
+
+def test_provider_excludes_operations_not_supported_by_registered_tool() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read", "delete")),))
+    )
+
+    assert [item.operation for item in operations] == ["read"]
+
+
+def test_provider_includes_approval_required_operations() -> None:
+    tool = make_tool().model_copy(
+        update={"approval_required_operations": ("write",)}
+    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(tool))
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read", "write")),))
+    )
+
+    assert {operation.operation for operation in operations} == {
+        "read",
+        "write",
+    }
+
+
+def test_provider_returns_immutable_schema() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read",)),))
+    )
+
+    assert isinstance(operations[0].parameters, FrozenObject)
+
+
+def test_provider_generates_deterministic_function_names() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+    revision = make_revision((make_grant(("read", "write")),))
+
+    first = provider.for_agent_revision(revision)
+    second = provider.for_agent_revision(revision)
+
+    assert [item.name for item in first] == [item.name for item in second]
+    assert len({item.name for item in first}) == len(first)
+    assert all(item.name.startswith("icm_") for item in first)
+
+
+def test_provider_orders_operations_deterministically() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    revision = make_revision((make_grant(("write", "read")),))
+
+    operations = provider.for_agent_revision(revision)
+
+    assert [item.operation for item in operations] == ["read", "write"]
+
+
+def test_provider_preserves_authoritative_routing_fields() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(
+        FakeToolRepository(make_tool())
+    )
+
+    operations = provider.for_agent_revision(
+        make_revision((make_grant(("read",)),))
+    )
+
+    operation = operations[0]
+
+    assert isinstance(operation, AuthorizedToolOperation)
+    assert operation.tool_id == ToolId("filesystem")
+    assert operation.operation == "read"
+    assert operation.name != operation.operation

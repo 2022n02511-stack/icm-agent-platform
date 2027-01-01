@@ -112,6 +112,50 @@ class ExecutionService:
 
         return updated_execution, started_attempt
 
+    def suspend(
+        self,
+        execution: Execution,
+        attempt: ExecutionAttempt,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Suspend the current running execution and attempt."""
+        if execution.status != ExecutionStatus.RUNNING:
+            raise ValueError("Only a RUNNING execution can be suspended.")
+
+        self._validate_current_attempt(execution, attempt)
+
+        if attempt.status != AttemptStatus.RUNNING:
+            raise ValueError("Current attempt must be RUNNING.")
+
+        suspended_attempt = self._attempt_service.suspend(attempt)
+        suspended_execution = self._copy_execution(
+            execution,
+            status=ExecutionStatus.SUSPENDED,
+        )
+
+        return suspended_execution, suspended_attempt
+
+    def resume(
+        self,
+        execution: Execution,
+        attempt: ExecutionAttempt,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Resume a suspended execution and its existing attempt."""
+        if execution.status != ExecutionStatus.SUSPENDED:
+            raise ValueError("Only a SUSPENDED execution can be resumed.")
+
+        self._validate_current_attempt(execution, attempt)
+
+        if attempt.status != AttemptStatus.SUSPENDED:
+            raise ValueError("Current attempt must be SUSPENDED.")
+
+        resumed_attempt = self._attempt_service.resume(attempt)
+        resumed_execution = self._copy_execution(
+            execution,
+            status=ExecutionStatus.RUNNING,
+        )
+
+        return resumed_execution, resumed_attempt
+
     def finish(
         self,
         execution: Execution,

@@ -57,6 +57,42 @@ class ExecutionAttemptService:
             recovered_from_attempt_id=attempt.recovered_from_attempt_id,
         )
 
+    def suspend(
+        self,
+        attempt: ExecutionAttempt,
+    ) -> ExecutionAttempt:
+        """Suspend a running attempt without finishing it."""
+        if attempt.status != AttemptStatus.RUNNING:
+            raise ValueError("Only a RUNNING attempt can be suspended.")
+
+        return ExecutionAttempt(
+            id=attempt.id,
+            execution_id=attempt.execution_id,
+            attempt_number=attempt.attempt_number,
+            status=AttemptStatus.SUSPENDED,
+            created_at=attempt.created_at,
+            started_at=attempt.started_at,
+            recovered_from_attempt_id=attempt.recovered_from_attempt_id,
+        )
+
+    def resume(
+        self,
+        attempt: ExecutionAttempt,
+    ) -> ExecutionAttempt:
+        """Resume a suspended attempt without creating a new attempt."""
+        if attempt.status != AttemptStatus.SUSPENDED:
+            raise ValueError("Only a SUSPENDED attempt can be resumed.")
+
+        return ExecutionAttempt(
+            id=attempt.id,
+            execution_id=attempt.execution_id,
+            attempt_number=attempt.attempt_number,
+            status=AttemptStatus.RUNNING,
+            created_at=attempt.created_at,
+            started_at=attempt.started_at,
+            recovered_from_attempt_id=attempt.recovered_from_attempt_id,
+        )
+
     def finish(
         self,
         attempt: ExecutionAttempt,

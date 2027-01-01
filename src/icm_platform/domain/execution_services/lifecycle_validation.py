@@ -12,6 +12,7 @@ from icm_platform.domain.executions.models import (
 _ATTEMPT_TO_EXECUTION_STATUS = {
     AttemptStatus.PENDING: ExecutionStatus.PENDING,
     AttemptStatus.RUNNING: ExecutionStatus.RUNNING,
+    AttemptStatus.SUSPENDED: ExecutionStatus.SUSPENDED,
     AttemptStatus.SUCCEEDED: ExecutionStatus.SUCCEEDED,
     AttemptStatus.FAILED: ExecutionStatus.FAILED,
     AttemptStatus.CANCELLED: ExecutionStatus.CANCELLED,

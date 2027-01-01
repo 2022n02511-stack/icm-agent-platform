@@ -5,6 +5,9 @@ from icm_platform.infrastructure.persistence.tables.agents import (
     agents,
 )
 from icm_platform.infrastructure.persistence.tables.artifacts import artifacts
+from icm_platform.infrastructure.persistence.tables.checkpoints import (
+    checkpoints,
+)
 from icm_platform.infrastructure.persistence.tables.events import execution_events
 from icm_platform.infrastructure.persistence.tables.executions import (
     execution_attempts,
@@ -46,6 +49,7 @@ from .tool_invocation_reservations import tool_invocation_reservations
 __all__ = [
     "agent_revisions",
     "agents",
+    "checkpoints",
     "execution_attempts",
     "execution_events",
     "executions",

@@ -7,7 +7,10 @@ from typing import Protocol
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
 )
-from icm_platform.application.tool_gateway import ToolGatewayApplicationService
+from icm_platform.application.tool_gateway import (
+    ToolAuthorizationError,
+    ToolGatewayApplicationService,
+)
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.events import ExecutionEventType
 from icm_platform.domain.primitives import (
@@ -21,6 +24,7 @@ from icm_platform.domain.primitives import (
 )
 from icm_platform.domain.runtimes import RuntimeEvent
 from icm_platform.domain.tools import (
+    AuthorizationOutcome,
     ToolInvocation,
     ToolInvocationReservation,
     ToolInvocationStatus,
@@ -77,6 +81,15 @@ class ExecutionScopedToolInvoker:
         """Reserve, authorize, execute, and resolve one scoped tool invocation."""
         if invocation.execution_id != self._execution_id:
             raise ValueError("Tool invocation belongs to a different execution.")
+
+        authorization_result = self._gateway.evaluate(
+            self._agent_revision,
+            invocation,
+        )
+        decision = authorization_result.decision
+
+        if decision.outcome == AuthorizationOutcome.DENY:
+            raise ToolAuthorizationError(decision.reason)
 
         reservation = ToolInvocationReservation(
             id=self._invocation_id_factory(),

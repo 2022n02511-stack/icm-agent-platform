@@ -113,6 +113,62 @@ class ExecutionLifecycleCoordinator:
         self.validate(updated_execution, updated_attempts)
         return updated_execution, updated_attempt
 
+    def suspend(
+        self,
+        execution: Execution,
+        attempts: Sequence[ExecutionAttempt],
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Suspend the current execution and attempt."""
+        self.validate(execution, attempts)
+        attempt = self._current_attempt(execution, attempts)
+
+        self._transition_policy.validate_execution_transition(
+            execution.status,
+            ExecutionStatus.SUSPENDED,
+        )
+        self._transition_policy.validate_attempt_transition(
+            attempt.status,
+            AttemptStatus.SUSPENDED,
+        )
+
+        updated_execution, updated_attempt = self._execution_service.suspend(
+            execution,
+            attempt,
+        )
+
+        updated_attempts = self._replace_attempt(attempts, updated_attempt)
+        self.validate(updated_execution, updated_attempts)
+
+        return updated_execution, updated_attempt
+
+    def resume(
+        self,
+        execution: Execution,
+        attempts: Sequence[ExecutionAttempt],
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Resume the current suspended execution and attempt."""
+        self.validate(execution, attempts)
+        attempt = self._current_attempt(execution, attempts)
+
+        self._transition_policy.validate_execution_transition(
+            execution.status,
+            ExecutionStatus.RUNNING,
+        )
+        self._transition_policy.validate_attempt_transition(
+            attempt.status,
+            AttemptStatus.RUNNING,
+        )
+
+        updated_execution, updated_attempt = self._execution_service.resume(
+            execution,
+            attempt,
+        )
+
+        updated_attempts = self._replace_attempt(attempts, updated_attempt)
+        self.validate(updated_execution, updated_attempts)
+
+        return updated_execution, updated_attempt
+
     def finish(
         self,
         execution: Execution,

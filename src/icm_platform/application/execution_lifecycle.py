@@ -360,6 +360,48 @@ class ExecutionLifecycleApplicationService:
                 started_at,
             )
 
+    def suspend(
+        self,
+        execution_id: ExecutionId,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Atomically suspend the current execution and attempt."""
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            updated_execution, updated_attempt = self._coordinator.suspend(
+                execution,
+                attempts,
+            )
+
+            self._executions.save(updated_execution)
+            self._attempts.save(updated_attempt)
+
+            return updated_execution, updated_attempt
+
+    def resume(
+        self,
+        execution_id: ExecutionId,
+    ) -> tuple[Execution, ExecutionAttempt]:
+        """Atomically resume the existing suspended attempt."""
+        with self._unit_of_work(write=True):
+            execution = self._get_execution(execution_id)
+            attempts = self._attempts.list_by_execution(execution_id)
+
+            self._validate_event_history(execution_id, attempts)
+
+            updated_execution, updated_attempt = self._coordinator.resume(
+                execution,
+                attempts,
+            )
+
+            self._executions.save(updated_execution)
+            self._attempts.save(updated_attempt)
+
+            return updated_execution, updated_attempt    
+
     def finish(
         self,
         execution_id: ExecutionId,

@@ -4,6 +4,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from icm_platform.application.tool_authorization import ToolAuthorizationResult
+from icm_platform.domain.tools.policy import (
+    AuthorizationDecision,
+    AuthorizationOutcome,
+)
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
 )
@@ -1208,6 +1213,15 @@ def test_execution_scoped_tool_invocation_persists_audited_events(
             self.invocations.append((revision, invocation))
             return FrozenObject(())
 
+        def evaluate(self, revision, invocation):
+            return ToolAuthorizationResult(
+                tool=None,
+                decision=AuthorizationDecision(
+                    outcome=AuthorizationOutcome.ALLOW,
+                    reason="Test authorization allowed.",
+                ),
+            )
+
     gateway = FakeGateway()
     event_ids = iter(
         (
@@ -1293,6 +1307,15 @@ def test_finished_execution_cannot_dispatch_tool(
             self.invocations.append(invocation)
             return FrozenObject(())
 
+        def evaluate(self, revision, invocation):
+            return ToolAuthorizationResult(
+                tool=None,
+                decision=AuthorizationDecision(
+                    outcome=AuthorizationOutcome.ALLOW,
+                    reason="Test authorization allowed.",
+                ),
+            )
+
     gateway = FakeGateway()
 
     invoker = ExecutionScopedToolInvoker(
@@ -1377,6 +1400,15 @@ def test_stale_attempt_cannot_dispatch_tool_after_recovery(
         def invoke(self, revision, invocation):
             self.invocations.append(invocation)
             return FrozenObject(())
+
+        def evaluate(self, revision, invocation):
+            return ToolAuthorizationResult(
+                tool=None,
+                decision=AuthorizationDecision(
+                    outcome=AuthorizationOutcome.ALLOW,
+                    reason="Test authorization allowed.",
+                ),
+            )
 
     gateway = FakeGateway()
 
@@ -1861,3 +1893,74 @@ def test_reconciliation_rolls_back_reservation_when_record_persistence_fails(
         ExecutionEventType.ATTEMPT_STARTED,
         ExecutionEventType.ATTEMPT_INTERRUPTED,
     ]
+
+def test_suspend_execution_preserves_current_attempt(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-suspend")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+
+    suspended_execution, suspended_attempt = service.suspend(execution_id)
+
+    assert suspended_execution.id == execution_id
+    assert suspended_execution.status == ExecutionStatus.SUSPENDED
+    assert suspended_execution.current_attempt_id == attempt_id
+
+    assert suspended_attempt.id == attempt_id
+    assert suspended_attempt.status == AttemptStatus.SUSPENDED
+    assert suspended_attempt.started_at is not None
+    assert suspended_attempt.finished_at is None
+
+
+def test_resume_execution_preserves_suspended_attempt(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-resume")
+    attempt_id = start_running_execution(
+        service,
+        execution_request,
+        execution_id,
+    )
+
+    service.suspend(execution_id)
+
+    resumed_execution, resumed_attempt = service.resume(execution_id)
+
+    assert resumed_execution.id == execution_id
+    assert resumed_execution.status == ExecutionStatus.RUNNING
+    assert resumed_execution.current_attempt_id == attempt_id
+
+    assert resumed_attempt.id == attempt_id
+    assert resumed_attempt.status == AttemptStatus.RUNNING
+    assert resumed_attempt.started_at is not None
+    assert resumed_attempt.finished_at is None
+
+
+def test_cannot_suspend_execution_twice(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-double-suspend")
+    start_running_execution(service, execution_request, execution_id)
+
+    service.suspend(execution_id)
+
+    with pytest.raises(ValueError):
+        service.suspend(execution_id)
+
+
+def test_cannot_resume_running_execution(
+    service,
+    execution_request,
+):
+    execution_id = ExecutionId("execution-resume-running")
+    start_running_execution(service, execution_request, execution_id)
+
+    with pytest.raises(ValueError):
+        service.resume(execution_id)

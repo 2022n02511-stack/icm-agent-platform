@@ -7,6 +7,7 @@ from jsonschema.exceptions import ValidationError
 
 from icm_platform.application.tool_authorization import (
     ToolAuthorizationApplicationService,
+    ToolAuthorizationResult,
 )
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.primitives import (
@@ -70,13 +71,21 @@ class ToolGatewayApplicationService:
         self._authorization = authorization
         self._executors = executors
 
+    def evaluate(
+        self,
+        agent_revision: AgentRevision,
+        invocation: ToolInvocation,
+    ) -> ToolAuthorizationResult:
+        """Evaluate authorization before invocation reservation or dispatch."""
+        return self._authorization.evaluate(agent_revision, invocation)
+
     def invoke(
         self,
         agent_revision: AgentRevision,
         invocation: ToolInvocation,
     ) -> FrozenObject:
         """Authorize an invocation before dispatching it."""
-        result = self._authorization.evaluate(agent_revision, invocation)
+        result = self.evaluate(agent_revision, invocation)
         decision = result.decision
 
         if decision.outcome != AuthorizationOutcome.ALLOW:

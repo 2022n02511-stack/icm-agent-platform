@@ -1,8 +1,30 @@
 """Provider-neutral model interfaces for LangGraph workflows."""
 
+from collections.abc import Sequence
 from typing import Protocol
 
+from langchain_core.messages import AIMessage, BaseMessage
+
 from icm_platform.domain.model_configs import ModelConfigSnapshot
+
+
+class ModelToolDefinition(Protocol):
+    """A single authorized tool operation exposed to the model."""
+
+    @property
+    def name(self) -> str:
+        """Return the provider-facing function name."""
+        ...
+
+    @property
+    def description(self) -> str:
+        """Return the operation description."""
+        ...
+
+    @property
+    def parameters(self) -> dict[str, object]:
+        """Return the JSON Schema for operation arguments."""
+        ...
 
 
 class LangGraphModel(Protocol):
@@ -11,10 +33,10 @@ class LangGraphModel(Protocol):
     async def generate(
         self,
         *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        """Generate a text response from system and user prompts."""
+        messages: Sequence[BaseMessage],
+        tools: Sequence[ModelToolDefinition] = (),
+    ) -> AIMessage:
+        """Generate an assistant response, optionally containing tool calls."""
         ...
 
     async def aclose(self) -> None:

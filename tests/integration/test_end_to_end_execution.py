@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from langchain_core.messages import AIMessage, BaseMessage
 
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
@@ -153,10 +154,10 @@ class FakeModel:
         self.user_prompt = ""
         self.close_calls = 0
 
-    async def generate(self, *, system_prompt: str, user_prompt: str) -> str:
-        self.system_prompt = system_prompt
-        self.user_prompt = user_prompt
-        return "Research complete."
+    async def generate(self, *, messages: list[BaseMessage]) -> AIMessage:
+        self.system_prompt = str(messages[0].content)
+        self.user_prompt = str(messages[1].content)
+        return AIMessage(content="Research complete.")
 
     async def aclose(self) -> None:
         self.close_calls += 1
@@ -212,18 +213,13 @@ class ConcurrentFakeModel:
         self.user_prompt = ""
         self.close_calls = 0
 
-    async def generate(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        self.system_prompt = system_prompt
-        self.user_prompt = user_prompt
+    async def generate(self, *, messages: list[BaseMessage]) -> AIMessage:
+        self.system_prompt = str(messages[0].content)
+        self.user_prompt = str(messages[1].content)
 
         await self.barrier.wait()
 
-        return f"completed:{user_prompt}"
+        return AIMessage(content=f"completed:{self.user_prompt}")
 
     async def aclose(self) -> None:
         self.close_calls += 1

@@ -36,6 +36,7 @@ class ExecutionStatus(StrEnum):
 
     PENDING = "pending"
     RUNNING = "running"
+    SUSPENDED = "suspended"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -47,6 +48,7 @@ class AttemptStatus(StrEnum):
 
     PENDING = "pending"
     RUNNING = "running"
+    SUSPENDED = "suspended"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -180,11 +182,15 @@ class ExecutionAttempt(BaseModel):
             if self.started_at is not None or self.finished_at is not None:
                 raise ValueError("Pending attempt cannot have lifecycle timestamps.")
 
-        elif self.status == AttemptStatus.RUNNING:
+        elif self.status in (AttemptStatus.RUNNING, AttemptStatus.SUSPENDED):
             if self.started_at is None:
-                raise ValueError("Running attempt must have a start timestamp.")
+                raise ValueError(
+                    "Running or suspended attempt must have a start timestamp."
+                )
             if self.finished_at is not None:
-                raise ValueError("Running attempt cannot have a finish timestamp.")
+                raise ValueError(
+                    "Running or suspended attempt cannot have a finish timestamp."
+                )
 
         else:
             if self.started_at is None or self.finished_at is None:

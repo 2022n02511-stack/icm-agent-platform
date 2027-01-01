@@ -175,9 +175,14 @@ class ExecutionEventService:
             if len(start_events) != 1:
                 raise ValueError("Attempt must have exactly one started event.")
 
-            if attempt.status == AttemptStatus.RUNNING:
+            if attempt.status in (
+                AttemptStatus.RUNNING,
+                AttemptStatus.SUSPENDED,
+            ):
                 if terminal_events:
-                    raise ValueError("Running attempt cannot have a terminal event.")
+                    raise ValueError(
+                        "Running or suspended attempt cannot have a terminal event."
+                    )
                 continue
 
             expected_terminal = terminal_event_by_status.get(attempt.status)

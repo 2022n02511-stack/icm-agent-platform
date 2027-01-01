@@ -1,10 +1,11 @@
 """Application service for runtime-independent tool authorization."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Protocol
 
 from icm_platform.domain.agents import AgentRevision
-from icm_platform.domain.primitives import ToolId
+from icm_platform.domain.primitives import FrozenObject, ToolId
 from icm_platform.domain.tools import (
     AuthorizationDecision,
     AuthorizationOutcome,
@@ -28,18 +29,29 @@ class ToolAuthorizationResult:
     decision: AuthorizationDecision
 
 
+@dataclass(frozen=True, slots=True)
+class AuthorizedToolOperation:
+    """One registered operation granted to an exact agent revision."""
+
+    tool_id: ToolId
+    operation: str
+    name: str
+    description: str
+    parameters: FrozenObject
+
+
 class AgentToolDefinitionProvider(Protocol):
-    """Resolve model-visible tool definitions for an exact agent revision."""
+    """Resolve model-visible operations for an exact agent revision."""
 
     def for_agent_revision(
         self,
         agent_revision: AgentRevision,
-    ) -> tuple[ToolDefinition, ...]:
-        """Return registered definitions corresponding to the revision's grants."""
+    ) -> tuple[AuthorizedToolOperation, ...]:
+        """Return only registered, schema-backed granted operations."""
 
 
 class RepositoryAgentToolDefinitionProvider:
-    """Resolve registered tool definitions granted to an agent revision."""
+    """Project registered tool grants into model-visible operations."""
 
     def __init__(self, repository: ToolRepository) -> None:
         self._repository = repository
@@ -47,16 +59,46 @@ class RepositoryAgentToolDefinitionProvider:
     def for_agent_revision(
         self,
         agent_revision: AgentRevision,
-    ) -> tuple[ToolDefinition, ...]:
-        """Return existing definitions for the revision's granted tools."""
-        definitions = []
+    ) -> tuple[AuthorizedToolOperation, ...]:
+        """Return deterministic operation definitions for granted tools."""
+        operations: list[AuthorizedToolOperation] = []
 
-        for grant in agent_revision.tool_grants:
+        grants = sorted(
+            agent_revision.tool_grants,
+            key=lambda grant: str(grant.tool_id),
+        )
+
+        for grant in grants:
             definition = self._repository.get(grant.tool_id)
-            if definition is not None:
-                definitions.append(definition)
+            if definition is None:
+                continue
 
-        return tuple(definitions)
+            for operation in sorted(grant.allowed_operations):
+                if operation not in definition.operations:
+                    continue
+
+                parameters = definition.operation_schemas.get(operation)
+                if not isinstance(parameters, FrozenObject):
+                    continue
+
+                digest = sha256(
+                    f"{grant.tool_id}:{operation}".encode("utf-8")
+                ).hexdigest()[:24]
+
+                operations.append(
+                    AuthorizedToolOperation(
+                        tool_id=grant.tool_id,
+                        operation=operation,
+                        name=f"icm_{digest}",
+                        description=(
+                            f"{definition.name}: {definition.description} "
+                            f"Operation: {operation}."
+                        ),
+                        parameters=parameters,
+                    )
+                )
+
+        return tuple(operations)
 
 
 class ToolAuthorizationApplicationService:

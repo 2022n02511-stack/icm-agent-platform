@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+from langchain_core.messages import AIMessage, BaseMessage
 from icm_platform.application.execution_workspace_preparation import (
     PreparedExecutionWorkspace,
 )
@@ -27,15 +28,10 @@ class FakeModel:
         self.user_prompt: str | None = None
         self.close_calls = 0
 
-    async def generate(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        self.system_prompt = system_prompt
-        self.user_prompt = user_prompt
-        return "Task completed."
+    async def generate(self, *, messages: list[BaseMessage]) -> str:
+        self.system_prompt = str(messages[0].content)
+        self.user_prompt = str(messages[1].content)
+        return AIMessage(content="Task completed.")
 
     async def aclose(self) -> None:
         self.close_calls += 1

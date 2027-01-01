@@ -5,6 +5,8 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from typing import Protocol, cast
 
+from langchain_core.messages import HumanMessage, SystemMessage
+
 from icm_platform.application.runtime_adapter import RuntimeInvocation
 from icm_platform.domain.primitives import thaw_json
 from icm_platform.infrastructure.runtimes.langgraph.context_loader import (
@@ -75,11 +77,17 @@ class DefaultLangGraphFactory:
             )
 
             response = await model.generate(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
+                messages=[
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=user_prompt),
+                ],
             )
 
-            return {"response": response}
+            content = response.content
+            if not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=False)
+
+            return {"response": content}
 
         graph = StateGraph(AgentState)
         graph.add_node("agent", run_agent)
