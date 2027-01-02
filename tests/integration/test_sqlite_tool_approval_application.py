@@ -10,6 +10,7 @@ from icm_platform.application.execution_lifecycle import (
 from icm_platform.application.tool_approval import (
     ToolApprovalApplicationService,
 )
+from icm_platform.domain.events.models import ExecutionEventType
 from icm_platform.domain.executions import ExecutionRequest, WorkspaceCapture
 from icm_platform.domain.identities import Principal, PrincipalType
 from icm_platform.domain.primitives import (
@@ -522,4 +523,112 @@ def test_approval_transition_and_audit_event_roll_back_together(
     assert restored is not None
     assert restored.status == ToolApprovalStatus.PENDING
     assert restored.resolved_at is None
+    assert events[-1].event_type.value == "human_approval_requested"
+
+def test_approval_reservation_persists_all_records_and_events(
+    database,
+    repositories,
+    pending_approval,
+):
+    with SQLiteUnitOfWork(database)():
+        reservation = repositories["reservations"].get(INVOCATION_ID)
+        snapshot = repositories["invocation_snapshots"].get(INVOCATION_ID)
+        approval = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert reservation is not None
+    assert reservation.status == ToolInvocationStatus.RESERVED
+    assert reservation.execution_id == EXECUTION_ID
+    assert reservation.attempt_id == ATTEMPT_ID
+
+    assert snapshot is not None
+    assert snapshot.invocation_id == INVOCATION_ID
+    assert snapshot.execution_id == EXECUTION_ID
+    assert snapshot.attempt_id == ATTEMPT_ID
+    assert snapshot.storage_ref == "encrypted-invocation-content"
+
+    assert approval is not None
+    assert approval.status == ToolApprovalStatus.PENDING
+    assert approval.invocation_id == INVOCATION_ID
+
+    assert len(events) == 3
+    assert events[-2].event_type == ExecutionEventType.TOOL_CALL
+    assert events[-1].event_type == ExecutionEventType.HUMAN_APPROVAL_REQUESTED
+
+def test_approval_reservation_rolls_back_all_records_on_audit_failure(
+    database,
+    repositories,
+    lifecycle,
+    pending_approval,
+    monkeypatch,
+):
+    invocation_id = ToolInvocationId("invocation-rollback")
+    approval_id = ApprovalRequestId("approval-rollback")
+
+    invocation = ToolInvocation(
+        execution_id=EXECUTION_ID,
+        tool_id=TOOL_ID,
+        operation="write",
+        arguments={"content": "rollback test"},
+    )
+    reservation = ToolInvocationReservation(
+        id=invocation_id,
+        execution_id=EXECUTION_ID,
+        attempt_id=ATTEMPT_ID,
+        correlation_id=CorrelationId("correlation-rollback"),
+        status=ToolInvocationStatus.RESERVED,
+    )
+    snapshot = ToolInvocationSnapshot(
+        invocation_id=invocation_id,
+        execution_id=EXECUTION_ID,
+        attempt_id=ATTEMPT_ID,
+        storage_ref="encrypted-rollback-content",
+        encryption_key_ref="credential://invocation-key",
+        format_version=1,
+        created_at=STARTED_AT,
+    )
+    approval_request = ToolApprovalRequest(
+        id=approval_id,
+        invocation_id=invocation_id,
+        execution_id=EXECUTION_ID,
+        attempt_id=ATTEMPT_ID,
+        tool_id=TOOL_ID,
+        operation="write",
+        requested_by_principal_id=INITIATOR_ID,
+        created_at=STARTED_AT,
+        expires_at=CREATED_AT + timedelta(hours=1),
+    )
+
+    original_save = repositories["events"].save
+
+    def fail_approval_event(event):
+        if event.event_type.value == "human_approval_requested":
+            raise RuntimeError("Simulated approval audit failure.")
+        original_save(event)
+
+    monkeypatch.setattr(repositories["events"], "save", fail_approval_event)
+
+    with pytest.raises(RuntimeError, match="approval audit failure"):
+        lifecycle.reserve_tool_invocation_for_approval(
+            EXECUTION_ID,
+            ATTEMPT_ID,
+            invocation,
+            reservation,
+            snapshot,
+            approval_request,
+            EventId("event-rollback-tool-call"),
+            EventId("event-rollback-approval"),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        persisted_reservation = repositories["reservations"].get(invocation_id)
+        persisted_snapshot = repositories["invocation_snapshots"].get(invocation_id)
+        persisted_approval = repositories["approvals"].get(approval_id)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert persisted_reservation is None
+    assert persisted_snapshot is None
+    assert persisted_approval is None
+
+    assert len(events) == 3
     assert events[-1].event_type.value == "human_approval_requested"

@@ -152,3 +152,20 @@ def test_execution_policy_accepts_independent_json_fields() -> None:
 
     assert policy.resource_limits["memory"] == 2048
     assert policy.metadata["environment"] == "test"
+
+def test_default_approval_timeout_is_one_hour() -> None:
+    policy = ExecutionPolicy()
+
+    assert policy.approval_timeout_seconds == 3600
+
+
+def test_approval_timeout_can_be_configured() -> None:
+    policy = ExecutionPolicy(approval_timeout_seconds=900)
+
+    assert policy.approval_timeout_seconds == 900
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_approval_timeout_must_be_positive(timeout: int) -> None:
+    with pytest.raises(ValidationError):
+        ExecutionPolicy(approval_timeout_seconds=timeout)

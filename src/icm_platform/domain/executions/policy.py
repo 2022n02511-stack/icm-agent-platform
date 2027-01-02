@@ -18,6 +18,7 @@ class ExecutionPolicy(BaseModel):
     max_tool_calls: int | None = Field(default=None, ge=0)
     resource_limits: FrozenObject = Field(default_factory=lambda: FrozenObject(()))
     metadata: FrozenObject = Field(default_factory=lambda: FrozenObject(()))
+    approval_timeout_seconds: int = Field(default=3600, gt=0)
 
     @model_validator(mode="before")
     @classmethod

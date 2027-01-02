@@ -1,19 +1,23 @@
 """Tests for execution-scoped tool invocation."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from icm_platform.application.tool_authorization import ToolAuthorizationResult
 from icm_platform.application.tool_invocation import (
     ExecutionScopedToolInvoker,
+    ToolApprovalPending,
 )
 from icm_platform.domain.agents import AgentRevision
 from icm_platform.domain.events import ExecutionEventType
+from icm_platform.domain.executions.policy import ExecutionPolicy
 from icm_platform.domain.primitives import (
+    ApprovalRequestId,
     CorrelationId,
     EventId,
     FrozenObject,
+    PrincipalId,
     ToolInvocationId,
     thaw_json,
 )
@@ -21,6 +25,7 @@ from icm_platform.domain.runtimes import RuntimeEvent
 from icm_platform.domain.tools import (
     AuthorizationDecision,
     AuthorizationOutcome,
+    ToolApprovalRequest,
     ToolDefinition,
     ToolInvocation,
     ToolInvocationReservation,
@@ -33,8 +38,13 @@ CREATED_AT = datetime(2026, 12, 28, tzinfo=UTC)
 class FakeGateway:
     """Gateway that records invocations and optionally fails."""
 
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        error: Exception | None = None,
+        outcome: AuthorizationOutcome = AuthorizationOutcome.ALLOW,
+    ) -> None:
         self.error = error
+        self.outcome = outcome
         self.invocations: list[ToolInvocation] = []
 
     def evaluate(
@@ -50,7 +60,7 @@ class FakeGateway:
                 operations=(invocation.operation,),
             ),
             decision=AuthorizationDecision(
-                outcome=AuthorizationOutcome.ALLOW,
+                outcome=self.outcome,
                 reason="Allowed by test gateway.",
             ),
         )
@@ -72,6 +82,7 @@ class FakeLifecycle:
     def __init__(self, fail_on_call: int | None = None) -> None:
         self.events: list[tuple] = []
         self.fail_on_call = fail_on_call
+        self.approval_reservations: list[tuple] = []
 
     def _record(
         self,
@@ -105,6 +116,48 @@ class FakeLifecycle:
     ) -> None:
         self._record(execution_id, attempt_id, event_id, runtime_event)
 
+    def reserve_tool_invocation_for_approval(
+        self,
+        execution_id: str,
+        attempt_id: str,
+        invocation: ToolInvocation,
+        reservation: ToolInvocationReservation,
+        snapshot: object,
+        approval_request: ToolApprovalRequest,
+        tool_call_event_id: EventId,
+        approval_event_id: EventId,
+    ) -> None:
+        self.approval_reservations.append(
+            (
+                execution_id,
+                attempt_id,
+                invocation,
+                reservation,
+                snapshot,
+                approval_request,
+                tool_call_event_id,
+                approval_event_id,
+            )
+        )
+
+
+class FakeSnapshotService:
+    """Snapshot service that records invocation snapshots."""
+
+    def __init__(self) -> None:
+        self.invocations: list[tuple] = []
+        self.snapshot = object()
+
+    def create(
+        self,
+        invocation: ToolInvocation,
+        invocation_id: ToolInvocationId,
+        attempt_id: str,
+        created_at: datetime,
+    ) -> object:
+        self.invocations.append((invocation, invocation_id, attempt_id, created_at))
+        return self.snapshot
+
 
 def make_revision() -> AgentRevision:
     return AgentRevision(
@@ -134,6 +187,7 @@ def make_invocation(
 def make_invoker(
     gateway: FakeGateway,
     lifecycle: FakeLifecycle,
+    snapshot_service: FakeSnapshotService | None = None,
 ) -> ExecutionScopedToolInvoker:
     event_counter = iter(range(1, 10))
     invocation_counter = iter(range(1, 10))
@@ -152,6 +206,10 @@ def make_invoker(
         correlation_id_factory=lambda: CorrelationId(
             f"correlation-{next(correlation_counter)}"
         ),
+        initiated_by_principal_id=PrincipalId("principal-1"),
+        execution_policy=ExecutionPolicy(),
+        snapshot_service=snapshot_service,
+        approval_request_id_factory=lambda: ApprovalRequestId("approval-1"),
         clock=lambda: CREATED_AT,
     )
 
@@ -253,3 +311,49 @@ def test_tool_call_audit_failure_prevents_dispatch() -> None:
         invoker.invoke(make_invocation())
 
     assert gateway.invocations == []
+
+
+def test_returns_pending_approval_without_dispatching_tool() -> None:
+    gateway = FakeGateway(outcome=AuthorizationOutcome.APPROVAL_REQUIRED)
+    lifecycle = FakeLifecycle()
+    snapshot_service = FakeSnapshotService()
+    invoker = make_invoker(gateway, lifecycle, snapshot_service)
+
+    invocation = make_invocation()
+
+    result = invoker.invoke(invocation)
+
+    assert isinstance(result, ToolApprovalPending)
+    assert result.approval_request_id == "approval-1"
+    assert result.invocation_id == "tool-invocation-1"
+    assert result.expires_at == CREATED_AT + timedelta(hours=1)
+
+    assert gateway.invocations == []
+    assert lifecycle.events == []
+    assert len(snapshot_service.invocations) == 1
+    assert len(lifecycle.approval_reservations) == 1
+
+    (
+        execution_id,
+        attempt_id,
+        reserved_invocation,
+        reservation,
+        snapshot,
+        approval_request,
+        tool_call_event_id,
+        approval_event_id,
+    ) = lifecycle.approval_reservations[0]
+
+    assert execution_id == "execution-1"
+    assert attempt_id == "attempt-1"
+    assert reserved_invocation == invocation
+    assert reservation.id == result.invocation_id
+    assert snapshot is snapshot_service.snapshot
+
+    assert approval_request.id == result.approval_request_id
+    assert approval_request.invocation_id == reservation.id
+    assert approval_request.requested_by_principal_id == "principal-1"
+    assert approval_request.status.value == "pending"
+    assert approval_request.expires_at == result.expires_at
+
+    assert tool_call_event_id != approval_event_id
