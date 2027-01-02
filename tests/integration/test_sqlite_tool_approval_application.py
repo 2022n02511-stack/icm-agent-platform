@@ -256,6 +256,7 @@ def pending_approval(database, repositories, lifecycle):
         operation="write",
         requested_by_principal_id=INITIATOR_ID,
         created_at=STARTED_AT,
+        expires_at=CREATED_AT + timedelta(hours=1),
     )
 
     lifecycle.reserve_tool_invocation_for_approval(
@@ -374,3 +375,151 @@ def test_execution_initiator_cannot_approve_own_request_even_when_designated(
     assert restored_request.status == ToolApprovalStatus.PENDING
     assert restored_request.resolved_by_principal_id is None
     assert restored_events[-1].event_type.value == "human_approval_requested"
+
+
+def test_pending_approval_can_expire(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+):
+    expired_at = CREATED_AT + timedelta(hours=1)
+
+    event = approval_service.expire(
+        request_id=APPROVAL_ID,
+        expired_at=expired_at,
+        event_id=EventId("event-approval-expired"),
+    )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.EXPIRED
+    assert restored.resolved_at == expired_at
+    assert restored.resolved_by_principal_id is None
+    assert events[-1] == event
+    assert event.payload["resolution_source"] == "expiry"
+
+
+def test_approval_cannot_expire_before_deadline(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+):
+    with pytest.raises(ValueError, match="has not reached its expiry"):
+        approval_service.expire(
+            request_id=APPROVAL_ID,
+            expired_at=APPROVED_AT,
+            event_id=EventId("event-premature-expiry"),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.PENDING
+    assert events[-1].event_type.value == "human_approval_requested"
+
+
+def test_execution_initiator_can_cancel_pending_approval(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+):
+    event = approval_service.cancel(
+        request_id=APPROVAL_ID,
+        cancelled_by_principal_id=INITIATOR_ID,
+        cancelled_at=APPROVED_AT,
+        event_id=EventId("event-approval-cancelled"),
+    )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.CANCELLED
+    assert restored.resolved_at == APPROVED_AT
+    assert restored.resolved_by_principal_id is None
+    assert events[-1] == event
+    assert event.payload["resolution_source"] == "cancellation"
+    assert event.payload["cancelled_by_principal_id"] == str(INITIATOR_ID)
+
+
+def test_non_initiator_cannot_cancel_pending_approval(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+):
+    with pytest.raises(PermissionError, match="execution initiator"):
+        approval_service.cancel(
+            request_id=APPROVAL_ID,
+            cancelled_by_principal_id=APPROVER_ID,
+            cancelled_at=APPROVED_AT,
+            event_id=EventId("event-unauthorized-cancellation"),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.PENDING
+    assert events[-1].event_type.value == "human_approval_requested"
+
+
+def test_approval_cannot_be_cancelled_at_expiry_deadline(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+):
+    with pytest.raises(ValueError, match="Approval request has expired"):
+        approval_service.cancel(
+            request_id=APPROVAL_ID,
+            cancelled_by_principal_id=INITIATOR_ID,
+            cancelled_at=CREATED_AT + timedelta(hours=1),
+            event_id=EventId("event-cancel-at-expiry"),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.PENDING
+
+
+def test_approval_transition_and_audit_event_roll_back_together(
+    database,
+    repositories,
+    approval_service,
+    pending_approval,
+    monkeypatch,
+):
+    def fail_save(event):
+        raise RuntimeError("Simulated audit persistence failure.")
+
+    monkeypatch.setattr(repositories["events"], "save", fail_save)
+
+    with pytest.raises(RuntimeError, match="audit persistence failure"):
+        approval_service.cancel(
+            request_id=APPROVAL_ID,
+            cancelled_by_principal_id=INITIATOR_ID,
+            cancelled_at=APPROVED_AT,
+            event_id=EventId("event-rollback-cancellation"),
+        )
+
+    with SQLiteUnitOfWork(database)():
+        restored = repositories["approvals"].get(APPROVAL_ID)
+        events = repositories["events"].list_by_execution(EXECUTION_ID)
+
+    assert restored is not None
+    assert restored.status == ToolApprovalStatus.PENDING
+    assert restored.resolved_at is None
+    assert events[-1].event_type.value == "human_approval_requested"

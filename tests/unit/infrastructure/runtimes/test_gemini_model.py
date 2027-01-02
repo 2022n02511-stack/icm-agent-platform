@@ -1,4 +1,3 @@
-
 """Tests for the Gemini LangGraph model adapter."""
 
 import asyncio
@@ -23,7 +22,12 @@ def sdk_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
             candidates=[
                 SimpleNamespace(
                     content=SimpleNamespace(
-                        parts=[SimpleNamespace(text="Gemini response", function_call=None)]
+                        parts=[
+                            SimpleNamespace(
+                                text="Gemini response",
+                                function_call=None,
+                            )
+                        ]
                     )
                 )
             ]
@@ -145,7 +149,7 @@ def test_generate_converts_multiple_tool_calls(
                 content=SimpleNamespace(
                     parts=[
                         SimpleNamespace(
-                            text="I will read and inspect the files.",
+                            text="Gemini response",
                             function_call=None,
                         ),
                         SimpleNamespace(
@@ -176,7 +180,7 @@ def test_generate_converts_multiple_tool_calls(
         )
     )
 
-    assert result.content == "I will read and inspect the files."
+    assert result.content == "Gemini response"
     assert [call["id"] for call in result.tool_calls] == ["call-1", "call-2"]
     assert [call["name"] for call in result.tool_calls] == [
         "read_file",
@@ -389,11 +393,7 @@ def test_rejects_response_without_text_or_tool_calls(
     sdk_client: MagicMock,
 ) -> None:
     sdk_client.aio.models.generate_content.return_value = SimpleNamespace(
-        candidates=[
-            SimpleNamespace(
-                content=SimpleNamespace(parts=[])
-            )
-        ]
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=[]))]
     )
 
     with pytest.raises(RuntimeError, match="no text or tool calls"):

@@ -4,14 +4,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from icm_platform.application.tool_authorization import ToolAuthorizationResult
-from icm_platform.domain.tools.policy import (
-    AuthorizationDecision,
-    AuthorizationOutcome,
-)
 from icm_platform.application.execution_lifecycle import (
     ExecutionLifecycleApplicationService,
 )
+from icm_platform.application.tool_authorization import ToolAuthorizationResult
 from icm_platform.application.tool_invocation import (
     ExecutionScopedToolInvoker,
 )
@@ -43,6 +39,10 @@ from icm_platform.domain.tools import (
     ToolInvocation,
     ToolInvocationReservation,
     ToolInvocationStatus,
+)
+from icm_platform.domain.tools.policy import (
+    AuthorizationDecision,
+    AuthorizationOutcome,
 )
 from icm_platform.infrastructure.persistence.database import SQLiteDatabase
 from icm_platform.infrastructure.persistence.metadata import metadata
@@ -1893,6 +1893,7 @@ def test_reconciliation_rolls_back_reservation_when_record_persistence_fails(
         ExecutionEventType.ATTEMPT_STARTED,
         ExecutionEventType.ATTEMPT_INTERRUPTED,
     ]
+
 
 def test_suspend_execution_preserves_current_attempt(
     service,

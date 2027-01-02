@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+
 from langchain_core.messages import AIMessage, BaseMessage
 
 from icm_platform.application.execution_lifecycle import (

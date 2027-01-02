@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from icm_platform.application.tool_authorization import ToolAuthorizationResult
 from icm_platform.application.tool_invocation import (
     ExecutionScopedToolInvoker,
 )
@@ -17,12 +18,6 @@ from icm_platform.domain.primitives import (
     thaw_json,
 )
 from icm_platform.domain.runtimes import RuntimeEvent
-from icm_platform.application.tool_authorization import ToolAuthorizationResult
-from icm_platform.domain.tools import (
-    AuthorizationDecision,
-    AuthorizationOutcome,
-    ToolDefinition,
-)
 from icm_platform.domain.tools import (
     AuthorizationDecision,
     AuthorizationOutcome,

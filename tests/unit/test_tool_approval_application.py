@@ -112,6 +112,14 @@ class FakeLifecycle:
         self.calls.append(kwargs)
         return self.result
 
+    def _expire_tool_approval_in_transaction(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+    def _cancel_tool_approval_in_transaction(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
 
 class FakeUnitOfWork:
     def __init__(self) -> None:
@@ -354,3 +362,45 @@ def test_rejects_non_human_approval_decisions(decision) -> None:
 
     assert lifecycle.calls == []
     assert unit_of_work.write_transactions == 0
+
+
+def test_expire_delegates_to_lifecycle_in_write_transaction() -> None:
+    service, lifecycle, unit_of_work, _ = make_service()
+
+    result = service.expire(
+        request_id=APPROVAL_ID,
+        expired_at=NOW,
+        event_id=EventId("event-expired"),
+    )
+
+    assert result is lifecycle.result
+    assert lifecycle.calls == [
+        {
+            "request_id": APPROVAL_ID,
+            "expired_at": NOW,
+            "event_id": EventId("event-expired"),
+        }
+    ]
+    assert unit_of_work.write_transactions == 1
+
+
+def test_cancel_delegates_to_lifecycle_in_write_transaction() -> None:
+    service, lifecycle, unit_of_work, _ = make_service()
+
+    result = service.cancel(
+        request_id=APPROVAL_ID,
+        cancelled_by_principal_id=REQUESTER_ID,
+        cancelled_at=NOW,
+        event_id=EventId("event-cancelled"),
+    )
+
+    assert result is lifecycle.result
+    assert lifecycle.calls == [
+        {
+            "request_id": APPROVAL_ID,
+            "cancelled_by_principal_id": REQUESTER_ID,
+            "cancelled_at": NOW,
+            "event_id": EventId("event-cancelled"),
+        }
+    ]
+    assert unit_of_work.write_transactions == 1

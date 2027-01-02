@@ -229,14 +229,11 @@ def test_authorize_requires_approval_for_configured_operation() -> None:
     assert decision.outcome is AuthorizationOutcome.APPROVAL_REQUIRED
     assert decision.reason == "Human approval is required for this tool operation."
 
-def test_provider_returns_only_granted_operations() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
 
-    operations = provider.for_agent_revision(
-        make_revision((make_grant(("read",)),))
-    )
+def test_provider_returns_only_granted_operations() -> None:
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
+
+    operations = provider.for_agent_revision(make_revision((make_grant(("read",)),)))
 
     assert len(operations) == 1
     assert operations[0].tool_id == ToolId("filesystem")
@@ -244,9 +241,7 @@ def test_provider_returns_only_granted_operations() -> None:
 
 
 def test_provider_returns_all_granted_operations_with_schemas() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
 
     operations = provider.for_agent_revision(
         make_revision((make_grant(("read", "write")),))
@@ -280,17 +275,13 @@ def test_provider_excludes_operations_without_schemas() -> None:
 def test_provider_excludes_unregistered_tools() -> None:
     provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository())
 
-    operations = provider.for_agent_revision(
-        make_revision((make_grant(),))
-    )
+    operations = provider.for_agent_revision(make_revision((make_grant(),)))
 
     assert operations == ()
 
 
 def test_provider_excludes_operations_not_supported_by_registered_tool() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
 
     operations = provider.for_agent_revision(
         make_revision((make_grant(("read", "delete")),))
@@ -300,9 +291,7 @@ def test_provider_excludes_operations_not_supported_by_registered_tool() -> None
 
 
 def test_provider_includes_approval_required_operations() -> None:
-    tool = make_tool().model_copy(
-        update={"approval_required_operations": ("write",)}
-    )
+    tool = make_tool().model_copy(update={"approval_required_operations": ("write",)})
     provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(tool))
 
     operations = provider.for_agent_revision(
@@ -316,21 +305,15 @@ def test_provider_includes_approval_required_operations() -> None:
 
 
 def test_provider_returns_immutable_schema() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
 
-    operations = provider.for_agent_revision(
-        make_revision((make_grant(("read",)),))
-    )
+    operations = provider.for_agent_revision(make_revision((make_grant(("read",)),)))
 
     assert isinstance(operations[0].parameters, FrozenObject)
 
 
 def test_provider_generates_deterministic_function_names() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
     revision = make_revision((make_grant(("read", "write")),))
 
     first = provider.for_agent_revision(revision)
@@ -342,9 +325,7 @@ def test_provider_generates_deterministic_function_names() -> None:
 
 
 def test_provider_orders_operations_deterministically() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
 
     revision = make_revision((make_grant(("write", "read")),))
 
@@ -354,13 +335,9 @@ def test_provider_orders_operations_deterministically() -> None:
 
 
 def test_provider_preserves_authoritative_routing_fields() -> None:
-    provider = RepositoryAgentToolDefinitionProvider(
-        FakeToolRepository(make_tool())
-    )
+    provider = RepositoryAgentToolDefinitionProvider(FakeToolRepository(make_tool()))
 
-    operations = provider.for_agent_revision(
-        make_revision((make_grant(("read",)),))
-    )
+    operations = provider.for_agent_revision(make_revision((make_grant(("read",)),)))
 
     operation = operations[0]
 

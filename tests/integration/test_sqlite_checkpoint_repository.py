@@ -147,9 +147,7 @@ def test_lists_checkpoints_by_attempt_in_deterministic_order(
         repository.save(first)
 
     with SQLiteUnitOfWork(database)():
-        restored = repository.list_by_attempt(
-            ExecutionAttemptId("attempt-1")
-        )
+        restored = repository.list_by_attempt(ExecutionAttemptId("attempt-1"))
 
     assert [checkpoint.id for checkpoint in restored] == [
         CheckpointId("checkpoint-1"),
@@ -162,9 +160,7 @@ def test_returns_empty_list_for_attempt_without_checkpoints(
     repository,
 ):
     with SQLiteUnitOfWork(database)():
-        assert repository.list_by_attempt(
-            ExecutionAttemptId("attempt-1")
-        ) == []
+        assert repository.list_by_attempt(ExecutionAttemptId("attempt-1")) == []
 
 
 def test_rejects_duplicate_checkpoint_id(database, repository):

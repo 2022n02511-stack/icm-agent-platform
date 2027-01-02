@@ -151,3 +151,35 @@ class ToolApprovalApplicationService:
                 resolved_at=resolved_at,
                 event_id=event_id,
             )
+
+    def expire(
+        self,
+        *,
+        request_id: ApprovalRequestId,
+        expired_at: datetime,
+        event_id: EventId,
+    ) -> ExecutionEvent:
+        """Expire a pending approval once its deadline has passed."""
+        with self._unit_of_work(write=True):
+            return self._lifecycle._expire_tool_approval_in_transaction(
+                request_id=request_id,
+                expired_at=expired_at,
+                event_id=event_id,
+            )
+
+    def cancel(
+        self,
+        *,
+        request_id: ApprovalRequestId,
+        cancelled_by_principal_id: PrincipalId,
+        cancelled_at: datetime,
+        event_id: EventId,
+    ) -> ExecutionEvent:
+        """Cancel a pending approval as its execution initiator."""
+        with self._unit_of_work(write=True):
+            return self._lifecycle._cancel_tool_approval_in_transaction(
+                request_id=request_id,
+                cancelled_by_principal_id=cancelled_by_principal_id,
+                cancelled_at=cancelled_at,
+                event_id=event_id,
+            )

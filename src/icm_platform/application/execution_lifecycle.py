@@ -400,7 +400,7 @@ class ExecutionLifecycleApplicationService:
             self._executions.save(updated_execution)
             self._attempts.save(updated_attempt)
 
-            return updated_execution, updated_attempt    
+            return updated_execution, updated_attempt
 
     def finish(
         self,
@@ -772,15 +772,70 @@ class ExecutionLifecycleApplicationService:
         resolved_at: datetime,
         event_id: EventId,
     ) -> ExecutionEvent:
-        """Resolve a persisted approval inside the caller's transaction."""
+        """Resolve an approval through an authorized human decision."""
         if decision not in {
             ToolApprovalStatus.APPROVED,
             ToolApprovalStatus.REJECTED,
         }:
             raise ValueError("Human approval decision must be approved or rejected.")
 
-        current = self._tool_approval_requests.get(request_id)
+        return self._transition_tool_approval_in_transaction(
+            request_id=request_id,
+            decision=decision,
+            resolved_at=resolved_at,
+            event_id=event_id,
+            actor_principal_id=resolver_principal_id,
+        )
 
+    def _expire_tool_approval_in_transaction(
+        self,
+        request_id: ApprovalRequestId,
+        expired_at: datetime,
+        event_id: EventId,
+    ) -> ExecutionEvent:
+        """Expire an approval after its deadline."""
+        return self._transition_tool_approval_in_transaction(
+            request_id=request_id,
+            decision=ToolApprovalStatus.EXPIRED,
+            resolved_at=expired_at,
+            event_id=event_id,
+        )
+
+    def _cancel_tool_approval_in_transaction(
+        self,
+        request_id: ApprovalRequestId,
+        cancelled_by_principal_id: PrincipalId,
+        cancelled_at: datetime,
+        event_id: EventId,
+    ) -> ExecutionEvent:
+        """Cancel an approval at the request of its execution initiator."""
+        return self._transition_tool_approval_in_transaction(
+            request_id=request_id,
+            decision=ToolApprovalStatus.CANCELLED,
+            resolved_at=cancelled_at,
+            event_id=event_id,
+            actor_principal_id=cancelled_by_principal_id,
+        )
+
+    def _transition_tool_approval_in_transaction(
+        self,
+        *,
+        request_id: ApprovalRequestId,
+        decision: ToolApprovalStatus,
+        resolved_at: datetime,
+        event_id: EventId,
+        actor_principal_id: PrincipalId | None = None,
+    ) -> ExecutionEvent:
+        """Persist a terminal approval transition and its audit event."""
+        if decision not in {
+            ToolApprovalStatus.APPROVED,
+            ToolApprovalStatus.REJECTED,
+            ToolApprovalStatus.EXPIRED,
+            ToolApprovalStatus.CANCELLED,
+        }:
+            raise ValueError("Unsupported approval transition.")
+
+        current = self._tool_approval_requests.get(request_id)
         if current is None:
             raise ValueError("Approval request was not found.")
 
@@ -788,7 +843,6 @@ class ExecutionLifecycleApplicationService:
             raise ValueError("Approval request is already resolved.")
 
         reservation = self._tool_invocation_reservations.get(current.invocation_id)
-
         if (
             reservation is None
             or reservation.execution_id != current.execution_id
@@ -799,7 +853,6 @@ class ExecutionLifecycleApplicationService:
 
         execution = self._get_execution(current.execution_id)
         attempts = self._attempts.list_by_execution(current.execution_id)
-
         self._validate_event_history(current.execution_id, attempts)
 
         if execution.status != ExecutionStatus.RUNNING:
@@ -812,15 +865,53 @@ class ExecutionLifecycleApplicationService:
             (item for item in attempts if item.id == current.attempt_id),
             None,
         )
-
         if attempt is None or attempt.status != AttemptStatus.RUNNING:
             raise ValueError("Cannot resolve approvals for a non-running attempt.")
 
-        resolved = (
-            current.approve(resolver_principal_id, resolved_at)
-            if decision == ToolApprovalStatus.APPROVED
-            else current.reject(resolver_principal_id, resolved_at)
-        )
+        if decision == ToolApprovalStatus.APPROVED:
+            if actor_principal_id is None:
+                raise ValueError("Approval requires a human resolver.")
+            resolved = current.approve(actor_principal_id, resolved_at)
+        elif decision == ToolApprovalStatus.REJECTED:
+            if actor_principal_id is None:
+                raise ValueError("Rejection requires a human resolver.")
+            resolved = current.reject(actor_principal_id, resolved_at)
+        elif decision == ToolApprovalStatus.EXPIRED:
+            if actor_principal_id is not None:
+                raise ValueError("Expiry cannot have a human resolver.")
+            resolved = current.expire(resolved_at)
+        else:
+            if actor_principal_id is None:
+                raise ValueError("Cancellation requires the execution initiator.")
+            if (
+                actor_principal_id != execution.initiated_by_principal_id
+                or actor_principal_id != current.requested_by_principal_id
+            ):
+                raise PermissionError(
+                    "Only the execution initiator may cancel this approval."
+                )
+            resolved = current.cancel(resolved_at)
+
+        payload = [
+            ("approval_request_id", str(current.id)),
+            ("invocation_id", str(current.invocation_id)),
+            ("status", resolved.status.value),
+        ]
+
+        if decision in {
+            ToolApprovalStatus.APPROVED,
+            ToolApprovalStatus.REJECTED,
+        }:
+            payload.append(("resolved_by_principal_id", str(actor_principal_id)))
+        elif decision == ToolApprovalStatus.EXPIRED:
+            payload.append(("resolution_source", "expiry"))
+        else:
+            payload.extend(
+                (
+                    ("resolution_source", "cancellation"),
+                    ("cancelled_by_principal_id", str(actor_principal_id)),
+                )
+            )
 
         draft = ExecutionEventDraft(
             id=event_id,
@@ -829,20 +920,12 @@ class ExecutionLifecycleApplicationService:
             correlation_id=reservation.correlation_id,
             event_type=ExecutionEventType.HUMAN_APPROVAL_RESOLVED,
             timestamp=resolved_at,
-            payload=FrozenObject(
-                (
-                    ("approval_request_id", str(current.id)),
-                    ("invocation_id", str(current.invocation_id)),
-                    ("status", resolved.status.value),
-                    ("resolved_by_principal_id", str(resolver_principal_id)),
-                )
-            ),
+            payload=FrozenObject(tuple(payload)),
         )
 
         event = self._build_event(attempt, draft)
         self._tool_approval_requests.resolve(resolved)
         self._events.save(event)
-
         return event
 
     def resolve_tool_invocation(

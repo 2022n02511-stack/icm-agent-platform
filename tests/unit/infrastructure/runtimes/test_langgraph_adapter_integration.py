@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-
 from langchain_core.messages import AIMessage, BaseMessage
+
 from icm_platform.application.execution_workspace_preparation import (
     PreparedExecutionWorkspace,
 )

@@ -81,9 +81,9 @@ class RepositoryAgentToolDefinitionProvider:
                 if not isinstance(parameters, FrozenObject):
                     continue
 
-                digest = sha256(
-                    f"{grant.tool_id}:{operation}".encode("utf-8")
-                ).hexdigest()[:24]
+                digest = sha256(f"{grant.tool_id}:{operation}".encode()).hexdigest()[
+                    :24
+                ]
 
                 operations.append(
                     AuthorizedToolOperation(
